@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Firebase Test</title>
+</head>
+<body>
+    <h1>Firebase Connectivity Test</h1>
+    <div id="status">Testing...</div>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+        import { getAuth } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyCQRrM46QeIkfctpRGjKsAp5BgRhoZa81Q",
+            authDomain: "studentpreneur-ea5be.firebaseapp.com",
+            projectId: "studentpreneur-ea5be",
+            databaseURL: "https://studentpreneur-ea5be-default-rtdb.firebaseio.com",
+            storageBucket: "studentpreneur-ea5be.firebasestorage.app",
+            messagingSenderId: "388051740376",
+            appId: "1:388051740376:web:34c831719a3e898b20d9ad",
+            measurementId: "G-ENCWFR6XBD"
+        };
+
+        try {
+            const app = initializeApp(firebaseConfig);
+            const auth = getAuth(app);
+            console.log("Firebase initialized");
+            document.getElementById("status").innerText = "Firebase initialized (JS loaded). Check console network tab.";
+            
+            // Try a fetch
+            fetch("https://firebase.googleapis.com/v1alpha/projects/-/apps/" + firebaseConfig.appId + "/webConfig")
+                .then(res => {
+                    document.getElementById("status").innerText += "\nConfig fetch status: " + res.status;
+                })
+                .catch(err => {
+                    document.getElementById("status").innerText += "\nConfig fetch failed: " + err.message;
+                });
+
+        } catch (e) {
+            document.getElementById("status").innerText = "Error: " + e.message;
+        }
+    </script>
+</body>
+</html>
