@@ -10,9 +10,11 @@ import { db } from '../../utils/firebase';
 interface NotificationsPanelProps {
   user: any;
   onClose: () => void;
+  onTabChange: (tab: string) => void;
+  onSelectNotification?: (id: string) => void;
 }
 
-export default function NotificationsPanel({ user, onClose }: NotificationsPanelProps) {
+export default function NotificationsPanel({ user, onClose, onTabChange, onSelectNotification }: NotificationsPanelProps) {
   const [personal, setPersonal] = useState<any[]>([]);
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [readReceipts, setReadReceipts] = useState<Set<string>>(new Set());
@@ -160,7 +162,12 @@ export default function NotificationsPanel({ user, onClose }: NotificationsPanel
                   className={`p-4 hover:bg-gray-800/50 transition-colors cursor-pointer relative ${
                     !notification.read ? 'bg-pink-500/5' : ''
                   }`}
-                  onClick={() => !notification.read && markAsRead(notification)}
+                  onClick={() => {
+                    if (!notification.read) markAsRead(notification);
+                    if (onSelectNotification) onSelectNotification(notification.id);
+                    onTabChange('notifications');
+                    onClose();
+                  }}
                 >
                   <div className="flex items-start gap-3">
                     <div className={`mt-1 flex-shrink-0`}>

@@ -4,25 +4,64 @@ import { Card } from './ui/card';
 import { Input } from './ui/input';
 import { Button } from './ui/button';
 import { toast } from 'sonner';
+import { collection, onSnapshot, query, orderBy } from 'firebase/firestore';
+import { db, rtdb } from '../../utils/firebase';
+import { ref as rtdbRef, onValue } from 'firebase/database';
+import VerifiedBadge from './VerifiedBadge';
 
 interface ChatViewProps {
   user: any;
+  onUserClick: (userId: string) => void;
+  preSelectedUserId?: string | null;
+  onClearSelection?: () => void;
 }
 
-export default function ChatView({ user }: ChatViewProps) {
+export default function ChatView({ user, onUserClick, preSelectedUserId, onClearSelection }: ChatViewProps) {
+
   const [users, setUsers] = useState<any[]>([]);
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [messages, setMessages] = useState<any[]>([]);
   const [newMessage, setNewMessage] = useState('');
   const [loading, setLoading] = useState(false);
+  const [onlineStatuses, setOnlineStatuses] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    // Mock users
-    setUsers([
-      { id: '1', name: 'Admin', online: true, lastSeen: new Date().toISOString() },
-      { id: '2', name: 'Contestant 1', online: false, lastSeen: new Date().toISOString() }
-    ]);
-  }, []);
+    // 1. Fetch all users for chat list
+    const q = query(collection(db, "users"), orderBy("name", "asc"));
+    const unsubFirestore = onSnapshot(q, (snapshot) => {
+      setUsers(snapshot.docs
+        .map(doc => ({ id: doc.id, ...doc.data() }))
+        .filter(u => u.id !== user.uid) // Don't show self in chat list
+      );
+    });
+
+    // 2. Listen to RTDB for real-time presence
+    const statusRef = rtdbRef(rtdb, 'status');
+    const unsubRTDB = onValue(statusRef, (snapshot) => {
+        const statuses = snapshot.val() || {};
+        const mapped: Record<string, boolean> = {};
+        Object.entries(statuses).forEach(([uid, data]: [string, any]) => {
+            mapped[uid] = data.isOnline;
+        });
+        setOnlineStatuses(mapped);
+    });
+
+    return () => {
+        unsubFirestore();
+        unsubRTDB();
+    };
+  }, [user.uid]);
+
+  // Handle pre-selection from Public Profile
+  useEffect(() => {
+    if (preSelectedUserId && users.length > 0) {
+        const target = users.find(u => u.id === preSelectedUserId);
+        if (target) {
+            setSelectedUser(target);
+            if (onClearSelection) onClearSelection();
+        }
+    }
+  }, [preSelectedUserId, users, onClearSelection]);
 
   useEffect(() => {
     if (selectedUser) {
@@ -70,17 +109,26 @@ export default function ChatView({ user }: ChatViewProps) {
               }`}
             >
               <div className="relative">
-                <div className="w-12 h-12 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 flex items-center justify-center">
+                <div 
+                    className="w-12 h-12 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 flex items-center justify-center cursor-pointer hover:opacity-80 transition-opacity"
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onUserClick(u.id);
+                    }}
+                >
                   {u.name[0]}
                 </div>
-                {u.online && (
+                {onlineStatuses[u.id] && (
                   <span className="absolute bottom-0 right-0 w-3 h-3 bg-green-500 rounded-full border-2 border-black"></span>
                 )}
               </div>
               <div className="flex-1 text-left">
-                <p className="text-white font-medium">{u.name}</p>
+                <div className="flex items-center gap-2">
+                  <p className="text-white font-medium">{u.name}</p>
+                  <VerifiedBadge user={u} />
+                </div>
                 <p className="text-sm text-gray-400">
-                  {u.online ? 'Online' : 'Offline'}
+                  {onlineStatuses[u.id] ? 'Online' : 'Offline'}
                 </p>
               </div>
             </button>
@@ -93,15 +141,15 @@ export default function ChatView({ user }: ChatViewProps) {
         {selectedUser ? (
           <>
             {/* Chat Header */}
-            <div className="p-4 border-b border-gray-800 bg-gray-900 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 flex items-center justify-center">
-                {selectedUser.name[0]}
-              </div>
-              <div>
-                <p className="text-white font-medium">{selectedUser.name}</p>
-                <p className="text-sm text-gray-400">
-                  {selectedUser.online ? 'Online' : 'Offline'}
-                </p>
+            <div className="p-4 border-b border-gray-800 bg-gray-900 flex items-center justify-between">
+              <div className="flex items-center gap-3 cursor-pointer group" onClick={() => onUserClick(selectedUser.id)}>
+                <div className="w-10 h-10 rounded-full bg-gradient-to-r from-purple-500 to-pink-500 flex items-center justify-center transition-transform group-hover:scale-105">
+                  {selectedUser.name[0]}
+                </div>
+                <div className="flex items-center gap-2">
+                  <p className="text-white font-medium group-hover:text-pink-500 transition-colors">{selectedUser.name}</p>
+                  <VerifiedBadge user={selectedUser} />
+                </div>
               </div>
             </div>
 

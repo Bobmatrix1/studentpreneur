@@ -211,9 +211,33 @@ export default function SpinToWin({ user, onTabChange }: SpinToWinProps) {
 
     setWonPrize(winningPrize);
     if (isGift) {
-        await setDoc(doc(collection(db, `wallets/${user.uid}/transactions`)), {
-            type: 'win', prize: winningPrize, status: 'Pending', timestamp: serverTimestamp(), wheelId: 'promo_wheel', creatorId: 'admin'
-        });
+        const isToken = winningPrize.label.toLowerCase().includes('token') || winningPrize.label.toLowerCase().includes(' sp');
+        const tokenValue = parseInt(winningPrize.label.replace(/[^0-9]/g, '')) || 0;
+        
+        const txPayload: any = {
+            type: 'win',
+            prize: winningPrize,
+            status: (isToken && tokenValue > 0) ? 'Completed' : 'Pending',
+            timestamp: serverTimestamp(),
+            wheelId: 'promo_wheel',
+            creatorId: 'admin'
+        };
+
+        if (isToken && tokenValue > 0) {
+            txPayload.amount = 0;
+            txPayload.prize = { label: winningPrize.label, value: tokenValue };
+            
+            const batch = writeBatch(db);
+            const userRef = doc(db, "users", user.uid);
+            const txRef = doc(collection(db, `wallets/${user.uid}/transactions`));
+            
+            batch.update(userRef, { spTokens: increment(tokenValue) });
+            batch.set(txRef, txPayload);
+            await batch.commit();
+        } else {
+            await addDoc(collection(db, `wallets/${user.uid}/transactions`), txPayload);
+        }
+        
         fireConfetti();
         setTimeout(() => setShowWinPopup(true), 3000);
     } else {

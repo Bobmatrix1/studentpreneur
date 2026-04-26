@@ -1,186 +1,146 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Toaster, toast } from 'sonner';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { doc, getDoc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
 import { getToken } from 'firebase/messaging';
-import { ref as databaseRef, onValue, set, onDisconnect, serverTimestamp } from 'firebase/database';
-import { BrowserRouter, Routes, Route, useNavigate } from 'react-router-dom'; // Import router components
+import { ref as databaseRef, onValue, set, onDisconnect, serverTimestamp, off } from 'firebase/database';
+import { BrowserRouter, Routes, Route, useNavigate, Navigate, useLocation } from 'react-router-dom';
 import { auth, db, rtdb, messaging } from '../utils/firebase';
 import SplashScreen from './components/SplashScreen';
 import AuthPage from './components/AuthPage';
 import ChoicePage from './components/ChoicePage';
 import RegisterContestantPage from './components/RegisterContestantPage';
 import MainApp from './components/MainApp';
-import WheelPage from './components/WheelPage'; // Import the new WheelPage component
+import WheelPage from './components/WheelPage';
+import LandingPage from './components/LandingPage';
+import PartnerPage from './components/PartnerPage';
+import CompetitionsPage from './components/CompetitionsPage';
+import RegisterStudentPage from './components/RegisterStudentPage';
 
-// Wrapper component to pass user and onSignOut to MainApp within Router
-function AppContent({ user, onSignOut }: { user: any; onSignOut: () => void }) {
-  const [showChoiceOverride, setShowChoiceOverride] = useState(false);
-  const navigate = useNavigate(); // Hook for navigation
+// Component to protect app routes
+function ProtectedRoute({ user, children }: { user: any; children: React.ReactNode }) {
+  const location = useLocation();
 
-  useEffect(() => {
-    // Check for referral link
-    const params = new URLSearchParams(window.location.search);
-    const ref = params.get('ref');
-    if (ref) {
-      localStorage.setItem('contestantRef', ref);
-    }
-
-    // Deep linking: Handle redirection after login
-    if (user && localStorage.getItem('redirectAfterLogin')) {
-        const target = localStorage.getItem('redirectAfterLogin');
-        localStorage.removeItem('redirectAfterLogin');
-        if (target !== window.location.pathname) {
-            navigate(target as string);
-        }
-    }
-  }, [user, navigate]);
-
-  // Auth / Role based routing logic moved here for clarity and Router compatibility
   if (!user) {
-    return (
-      <>
-        <AuthPage />
-        <Toaster position="top-center" richColors />
-      </>
-    );
+    // Save the attempted path for post-login redirect
+    localStorage.setItem('redirectAfterLogin', location.pathname);
+    return <Navigate to="/login" replace />;
   }
 
-  if ((!user.role || showChoiceOverride) && !localStorage.getItem('contestantRef')) {
-    return (
-      <>
-        <ChoicePage 
-          user={user} 
-          onChoiceMade={() => setShowChoiceOverride(false)} 
-        />
-        <Toaster position="top-center" richColors />
-      </>
-    );
-  }
-
-  if (user.role === 'contestant_pending') {
-    return (
-      <>
-        <RegisterContestantPage 
-          user={user} 
-          onBack={() => setShowChoiceOverride(true)}
-        />
-        <Toaster position="top-center" richColors />
-      </>
-    );
-  }
-
-  return (
-    <>
-      <MainApp 
-        user={user}
-        onSignOut={onSignOut}
-      />
-      <Toaster position="top-center" richColors />
-    </>
-  );
+  return <>{children}</>;
 }
 
+// Component to ensure pages start at the top on navigation
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [pathname]);
+  return null;
+}
 
 export default function App() {
   const [loading, setLoading] = useState(true);
   const [showSplash, setShowSplash] = useState(true);
   const [user, setUser] = useState<any>(null);
+  const unsubUserRef = useRef<any>(null);
+  const conListenerRef = useRef<any>(null);
+  const heartbeatRef = useRef<any>(null);
 
   useEffect(() => {
+    // Check for referral or shared post link
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get('ref');
+    if (ref) {
+      localStorage.setItem('contestantRef', ref);
+      localStorage.setItem('referralCode', ref); // Generic referral code for registration bonus
+    }
+    
+    const sharedPostId = params.get('post');
+    if (sharedPostId) {
+        localStorage.setItem('targetPostId', sharedPostId);
+        // If not logged in, we'll handle this after login. 
+        // If logged in, we need to navigate.
+    }
+
     const unsubscribe = onAuthStateChanged(auth, (authUser) => {
+      // Clear previous listeners if any
+      if (unsubUserRef.current) { unsubUserRef.current(); unsubUserRef.current = null; }
+      if (conListenerRef.current) { off(databaseRef(rtdb, '.info/connected'), 'value', conListenerRef.current); conListenerRef.current = null; }
+      if (heartbeatRef.current) { clearInterval(heartbeatRef.current); heartbeatRef.current = null; }
+
       if (authUser) {
-        // Firestore user data
         const userDocRef = doc(db, "users", authUser.uid);
-        const unsubUser = onSnapshot(userDocRef, async (docSnap) => {
+        unsubUserRef.current = onSnapshot(userDocRef, async (docSnap) => {
           if (docSnap.exists()) {
             const userData = docSnap.data();
             
-            // Auto-assign voter role if referred and no role set
             if (!userData.role && localStorage.getItem('contestantRef')) {
                await setDoc(userDocRef, { role: 'voter' }, { merge: true });
             } else {
                setUser({ ...userData, uid: authUser.uid, email: authUser.email || userData.email });
             }
-
-            // Request Notification Permission & Get Token
-            if (messaging) {
-                try {
-                    const permission = await Notification.requestPermission();
-                    if (permission === 'granted') {
-                        const currentToken = await getToken(messaging, { 
-                            vapidKey: 'BO39nU3nO1tJo_4MK4qDArxtCJpt_GKhNVSWbIsotN1360a6WJNqprLIqhn-0GGnaz6n4eISl0ZL-8FGFQ_2bHw' 
-                        });
-                        
-                        if (currentToken) {
-                            await updateDoc(userDocRef, { 
-                                fcmToken: currentToken,
-                                notificationsEnabled: true
-                            });
-                        }
-                    }
-                } catch (err) {
-                    console.log('An error occurred while retrieving token. ', err);
-                }
-            }
-
+          } else {
+            // Self-healing: Create profile if authenticated but missing doc
+            console.log("Profile missing, creating self-healing profile...");
+            const newProfile = {
+                uid: authUser.uid,
+                name: authUser.displayName || 'User',
+                email: authUser.email,
+                role: 'student',
+                isVerified: false,
+                spTokens: 0,
+                createdAt: new Date().toISOString(),
+                isOnline: true,
+                lastSeen: new Date().toISOString()
+            };
+            await setDoc(userDocRef, newProfile);
+            setUser(newProfile);
           }
           setLoading(false);
         }, (error) => {
           console.error("Error fetching user data:", error);
           setLoading(false);
-          setUser(null);
         });
 
-        // Realtime Database Presence
         const userStatusDatabaseRef = databaseRef(rtdb, '/status/' + authUser.uid);
-        const isOfflineForDatabase = {
-            isOnline: false,
-            lastSeen: serverTimestamp(),
-        };
-        const isOnlineForDatabase = {
-            isOnline: true,
-            lastSeen: serverTimestamp(),
-        };
-
         const conRef = databaseRef(rtdb, '.info/connected');
-        onValue(conRef, (snapshot) => {
+        
+        conListenerRef.current = onValue(conRef, (snapshot) => {
             if (snapshot.val() === false) {
-                // If not connected, set status to offline in Firestore as a fallback
-                updateDoc(userDocRef, { isOnline: false, lastSeen: new Date().toISOString() });
+                if (auth.currentUser) {
+                    updateDoc(userDocRef, { isOnline: false, lastSeen: new Date().toISOString() }).catch(() => {});
+                }
+                if (heartbeatRef.current) clearInterval(heartbeatRef.current);
                 return;
             }
 
-            onDisconnect(userStatusDatabaseRef).set(isOfflineForDatabase).then(() => {
-                set(userStatusDatabaseRef, isOnlineForDatabase);
-                // Also update Firestore
-                updateDoc(userDocRef, { isOnline: true, lastSeen: new Date().toISOString() });
+            onDisconnect(userStatusDatabaseRef).set({ isOnline: false, lastSeen: serverTimestamp() }).then(() => {
+                const updateStatus = () => {
+                    if (!auth.currentUser) return;
+                    set(userStatusDatabaseRef, { isOnline: true, lastSeen: serverTimestamp() });
+                    updateDoc(userDocRef, { isOnline: true, lastSeen: new Date().toISOString() }).catch(() => {});
+                };
+                
+                updateStatus();
+                if (heartbeatRef.current) clearInterval(heartbeatRef.current);
+                heartbeatRef.current = setInterval(updateStatus, 60000);
             });
         });
-
-        return () => unsubUser();
       } else {
         setUser(null);
         setLoading(false);
       }
     });
 
-    // Hide splash after 2 seconds
     setTimeout(() => setShowSplash(false), 2000);
-
-    // Safety timeout for auth loading
-    const timer = setTimeout(() => {
-        setLoading((prev) => {
-            if (prev) {
-                console.warn("Auth loading timed out");
-                return false;
-            }
-            return prev;
-        });
-    }, 10000);
+    const timer = setTimeout(() => setLoading(false), 10000);
 
     return () => {
         unsubscribe();
+        if (unsubUserRef.current) { unsubUserRef.current(); unsubUserRef.current = null; }
+        if (conListenerRef.current) { off(databaseRef(rtdb, '.info/connected'), 'value', conListenerRef.current); conListenerRef.current = null; }
+        if (heartbeatRef.current) { clearInterval(heartbeatRef.current); heartbeatRef.current = null; }
         clearTimeout(timer);
     };
   }, []);
@@ -188,22 +148,20 @@ export default function App() {
   const handleSignOut = async () => {
     try {
       if (user) {
-          // Set offline status before signing out
           const userStatusDatabaseRef = databaseRef(rtdb, '/status/' + user.uid);
           await set(userStatusDatabaseRef, { isOnline: false, lastSeen: serverTimestamp() });
-          await updateDoc(doc(db, "users", user.uid), { isOnline: false, lastSeen: new Date().toISOString() });
+          await updateDoc(doc(db, "users", user.uid), { isOnline: false, lastSeen: new Date().toISOString() }).catch(() => {});
       }
       await signOut(auth);
       setUser(null);
       toast.success('Signed out successfully');
     } catch (error) {
+      console.error('Sign out error:', error);
       toast.error('Error signing out');
     }
   };
 
-  if (showSplash) {
-    return <SplashScreen />;
-  }
+  if (showSplash) return <SplashScreen />;
 
   if (loading) {
     return (
@@ -221,10 +179,29 @@ export default function App() {
   
   return (
     <BrowserRouter>
+      <ScrollToTop />
       <Routes>
+        {/* Public Routes */}
+        <Route path="/" element={<LandingPage />} />
+        <Route path="/partner" element={<PartnerPage />} />
+        <Route path="/competitions" element={<CompetitionsPage />} />
+        <Route path="/register" element={user ? <Navigate to="/app/feed" /> : <RegisterStudentPage />} />
+        <Route path="/login" element={user ? <Navigate to="/app/feed" /> : <AuthPage />} />
+        
+        {/* Protected App Routes */}
+        <Route path="/app/*" element={
+          <ProtectedRoute user={user}>
+            <MainApp user={user} onSignOut={handleSignOut} />
+          </ProtectedRoute>
+        } />
+
+        {/* Legacy / Special Routes */}
         <Route path="/wheel/:wheelId" element={<WheelPage user={user} onSignOut={handleSignOut} />} />
-        <Route path="*" element={<AppContent user={user} onSignOut={handleSignOut} />} />
+
+        {/* Catch-all */}
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <Toaster position="top-center" richColors />
     </BrowserRouter>
   );
 }

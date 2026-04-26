@@ -1,40 +1,170 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Helper function to check if user is authenticated
+
+    // =========================================================================
+    // GLOBAL HELPERS & SECURITY CORE
+    // =========================================================================
+
     function isAuthenticated() {
       return request.auth != null;
     }
 
-    // Helper function to check if user is accessing their own data
+    function isAdmin() {
+      return isAuthenticated() && 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Users collection: Users can read/write their own profile
-    // Public can read basic info (optional, adjust as needed)
+    // =========================================================================
+    // USER & PROFILE NODES
+    // =========================================================================
+
     match /users/{userId} {
-      allow read: if true; // Or restrict to isAuthenticated()
-      allow write: if isOwner(userId);
+      allow read: if true; 
+      allow create: if isAuthenticated() && isOwner(userId);
+      allow update: if isAuthenticated() && (
+        // Owners can update their own info including online status
+        // BUT protected from changing role, tokens, or verified status
+        (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isVerified', 'spTokens'])) ||
+        
+        // TOKEN TRANSFER LOGIC:
+        // 1. Owner can decrement their own tokens (sending)
+        (isOwner(userId) && request.resource.data.spTokens < resource.data.spTokens) ||
+        // 2. Owner can increment their own tokens (winning/rewards)
+        (isOwner(userId) && request.resource.data.spTokens > resource.data.spTokens) ||
+        // 3. Non-owners can ONLY increment another user's tokens (receiving a transfer)
+        (!isOwner(userId) && request.resource.data.spTokens > resource.data.spTokens && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['spTokens'])) ||
+        
+        // SOCIAL & ENGAGEMENT LOGIC:
+        // Other users can ONLY update these specific counters on your profile
+        (!isOwner(userId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'totalLikes', 
+            'followersCount', 
+            'profileViews',
+            'engagementCountWeekly',
+            'powerLikesCount'
+        ])) ||
+        isAdmin()
+      );
+      allow delete: if isAdmin();
     }
 
-    // Posts: Authenticated users can create. Owners can update/delete. Everyone can read.
+    match /follows/{followId} {
+      allow read: if true;
+      allow create: if isAuthenticated() && request.resource.data.followerId == request.auth.uid;
+      allow delete: if isAuthenticated() && resource.data.followerId == request.auth.uid;
+    }
+
+    match /verification_requests/{id} {
+      allow read: if isOwner(resource.data.userId) || isAdmin();
+      allow create: if isAuthenticated();
+      allow update, delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // CONTENT & SOCIAL ARCHITECTURE
+    // =========================================================================
+
     match /posts/{postId} {
       allow read: if true;
       allow create: if isAuthenticated();
-      allow update: if isAuthenticated() && (resource.data.userId == request.auth.uid || request.resource.data.likes != resource.data.likes);
-      allow delete: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() && (
+        isOwner(resource.data.userId) || 
+        request.resource.data.diff(resource.data).affectedKeys().hasAny(['likedBy', 'viewedBy', 'comments']) ||
+        isAdmin()
+      );
+      allow delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      
+      match /comments/{commentId} {
+        allow read: if true;
+        allow create: if isAuthenticated();
+        allow update: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+        allow delete: if isAuthenticated() && (
+          resource.data.userId == request.auth.uid || 
+          get(/databases/$(database)/documents/posts/$(postId)).data.userId == request.auth.uid ||
+          isAdmin()
+        );
+      }
     }
 
-    // Notifications: Users can only read/write their own notifications
     match /notifications/{notificationId} {
-      allow read, write: if isAuthenticated() && resource.data.userId == request.auth.uid;
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated();
+      allow update, delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
     }
 
-    // Default rule for other collections (like contestants, etc.) during development
-    // CHANGE THIS FOR PRODUCTION
+    match /announcements/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /read_receipts/{id} {
+      allow read: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // FINTECH & WALLET INFRASTRUCTURE
+    // =========================================================================
+
+    match /wallets/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isAuthenticated() && isOwner(userId);
+      allow update: if isAdmin();
+      allow delete: if isAdmin();
+
+      match /transactions/{transactionId} {
+        allow read: if isOwner(userId) || isAdmin();
+        allow create: if isAuthenticated() && (
+            isOwner(userId) || 
+            request.resource.data.type == 'transfer_in'
+        );
+        allow update, delete: if isAdmin(); 
+      }
+    }
+
+    match /{path=**}/transactions/{transactionId} {
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid);
+    }
+
+    // =========================================================================
+    // SYSTEM NODES
+    // =========================================================================
+
+    match /broadcasts/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /hero_content/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /site_content/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /resources/{id} { allow read: if true; allow write: if isAdmin(); }
+    
+    match /wheels/{id} { 
+      allow read: if true; 
+      allow create, update: if isAuthenticated(); 
+      allow delete: if isAdmin() || (resource.data.userId == request.auth.uid); 
+    }
+
+    match /partner_requests/{id} { 
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.userId == request.auth.uid); 
+      allow create: if isAuthenticated(); 
+      allow update, delete: if isAdmin(); 
+    }
+
+    match /votes/{id} { 
+      allow read: if true; 
+      allow create: if isAuthenticated(); 
+      allow update, delete: if isAdmin(); 
+    }
+
+    match /weekly_winners/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /system_metadata/{id} { allow read: if true; allow write: if isAdmin(); }
+
     match /{document=**} {
-      allow read, write: if isAuthenticated();
+      allow read, write: if isAdmin();
     }
   }
 }

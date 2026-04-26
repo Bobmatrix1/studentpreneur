@@ -1,26 +1,29 @@
 import { useState, useEffect } from 'react';
-import { motion } from 'motion/react';
-import { ThumbsUp, Eye, TrendingUp, RotateCw, Share2 } from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { ThumbsUp, Eye, TrendingUp, RotateCw, Share2, Heart, Loader2, Trophy, Zap } from 'lucide-react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Card } from './ui/card';
 import { toast } from 'sonner';
-import { collection, query, where, getDocs, doc, updateDoc, increment, addDoc } from 'firebase/firestore';
+import { collection, query, where, getDocs, doc, updateDoc, increment, addDoc, serverTimestamp, setDoc, getDoc } from 'firebase/firestore';
 import { db } from '../../utils/firebase';
 import { usePaystackPayment } from 'react-paystack';
 import { cn } from './ui/utils';
 import HeroSection from './HeroSection';
+import VerifiedBadge from './VerifiedBadge';
 
 interface ContestantsViewProps {
   user: any;
+  onUserClick: (userId: string) => void;
 }
 
 const VOTE_COST_NGN = 100; // Cost per vote in Naira
 
-function ContestantCard({ contestant, index, user, onVoteSuccess }: { contestant: any, index: number, user: any, onVoteSuccess: (id: string, count: number) => void }) {
+function ContestantCard({ contestant, index, user, onVoteSuccess, onPowerLikeSuccess, onUserClick }: { contestant: any, index: number, user: any, onVoteSuccess: (id: string, count: number) => void, onPowerLikeSuccess: (id: string) => void, onUserClick: (id: string) => void }) {
   const [isFlipped, setIsFlipped] = useState(false);
   const [hasViewed, setHasViewed] = useState(false);
   const [voteInput, setVoteInput] = useState("1");
+  const [isLiking, setIsLiking] = useState(false);
   const voteCount = parseInt(voteInput) || 0;
 
   const config = {
@@ -59,13 +62,52 @@ function ContestantCard({ contestant, index, user, onVoteSuccess }: { contestant
     }
   };
 
-  const handleVoteClick = (e: React.MouseEvent) => {
-      e.stopPropagation();
-      if (voteCount < 1) {
-          toast.error("Please enter at least 1 vote");
-          return;
-      }
-      initializePayment(onSuccess, onClose);
+  const handlePowerLike = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (user.uid === contestant.id) { toast.error("You can't power-like yourself!"); return; }
+    if ((user.spTokens || 0) < 1) { toast.error("Insufficient SP Tokens (Need 1 SP)"); return; }
+    
+    setIsLiking(true);
+    try {
+        // 1. Deduct from Voter + Track GIFT SENT
+        await updateDoc(doc(db, "users", user.uid), { 
+            spTokens: increment(-1),
+            giftsSentWeekly: increment(1)
+        });
+        // 2. Add to Contestant + Track ENGAGEMENT RECEIVED
+        await updateDoc(doc(db, "users", contestant.id), { 
+            spTokens: increment(1),
+            powerLikesCount: increment(1),
+            engagementCountWeekly: increment(1)
+        });
+        
+        // 3. Log Transactions
+        const txRef = doc(collection(db, `wallets/${user.uid}/transactions`));
+        await setDoc(txRef, {
+            type: 'transfer',
+            amount: 1,
+            to: contestant.id,
+            toName: contestant.nickname || contestant.name,
+            status: 'Completed',
+            timestamp: serverTimestamp()
+        });
+
+        const recTxRef = doc(collection(db, `wallets/${contestant.id}/transactions`));
+        await setDoc(recTxRef, {
+            type: 'reward',
+            amount: 0,
+            prize: { label: `Power Like from ${user.name}`, value: 1 },
+            status: 'Completed',
+            timestamp: serverTimestamp()
+        });
+
+        onPowerLikeSuccess(contestant.id);
+        toast.success("Power Like Sent! +1 SP donated to contestant.");
+    } catch (e) {
+        toast.error("Failed to send Power Like");
+    } finally {
+        setIsLiking(false);
+    }
   };
 
   return (
@@ -78,10 +120,9 @@ function ContestantCard({ contestant, index, user, onVoteSuccess }: { contestant
     >
       <div
         className={cn(
-          "relative h-[400px] md:h-[520px] w-full transition-transform duration-700 transform-style-3d cursor-pointer",
+          "relative h-[400px] md:h-[520px] w-full transition-transform duration-700 transform-style-3d",
           isFlipped ? 'rotate-y-180' : ''
         )}
-        onClick={() => handleFlip()}
       >
         {/* Front of Card */}
         <Card className="absolute inset-0 bg-white/10 backdrop-blur-md border-white/20 backface-hidden overflow-hidden flex flex-col shadow-2xl antialiased">
@@ -93,34 +134,59 @@ function ContestantCard({ contestant, index, user, onVoteSuccess }: { contestant
                 <RotateCw className="w-3 h-3 md:w-4 md:h-4" />
             </button>
 
-            {contestant.profileUrl ? (
-              <img src={contestant.profileUrl} alt={contestant.nickname} className="w-full h-full object-cover transition-transform duration-500 hover:scale-110" />
-            ) : (
-              <div className="w-full h-full bg-gradient-to-br from-purple-600/50 to-pink-600/50 flex items-center justify-center text-4xl md:text-6xl">👤</div>
-            )}
+            {/* CLICKABLE PICTURE ONLY */}
+            <div className="w-full h-full cursor-pointer" onClick={(e) => { e.stopPropagation(); onUserClick(contestant.id); }}>
+                {contestant.profileUrl ? (
+                  <img src={contestant.profileUrl} alt={contestant.nickname} className="w-full h-full object-cover transition-transform duration-500 hover:scale-110" />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-purple-600/50 to-pink-600/50 flex items-center justify-center text-4xl md:text-6xl">👤</div>
+                )}
+            </div>
             
-            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/90 to-transparent p-2 md:p-4 pt-8">
+            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/90 to-transparent p-2 md:p-4 pt-8 pointer-events-none">
                 <p className="text-[9px] md:text-[10px] uppercase tracking-widest text-pink-400 font-bold truncate">{contestant.businessType}</p>
             </div>
           </div>
           
           <div className="p-3 md:p-5 flex-1 flex flex-col justify-between">
             <div className="text-center">
-                <h3 className="text-lg md:text-2xl font-black text-white mb-2 md:mb-3 tracking-tight truncate">{contestant.nickname || contestant.name}</h3>
+                <div className="flex items-center justify-center gap-2 mb-2 md:mb-3">
+                  <h3 className="text-lg md:text-2xl font-black text-white tracking-tight truncate">{contestant.nickname || contestant.name}</h3>
+                  <VerifiedBadge user={contestant} />
+                </div>
                 
-                <div className="flex items-center justify-center gap-3 md:gap-6 text-[10px] md:text-[11px] uppercase tracking-tight font-bold text-gray-400 mb-2 md:mb-4 bg-white/5 py-1.5 md:py-2 rounded-full border border-white/5 px-2">
+                <div className="flex items-center justify-center gap-2 md:gap-4 text-[9px] md:text-[10px] uppercase tracking-tight font-bold text-gray-400 mb-2 md:mb-4 bg-white/5 py-1.5 md:py-2 rounded-full border border-white/5 px-3">
                     <div className="flex items-center gap-1">
-                        <ThumbsUp className="w-3 h-3 text-pink-500" />
-                        <span className="text-white">{contestant.votes || 0} <span className="hidden md:inline text-gray-500 font-medium lowercase">votes</span></span>
+                        <span className="text-white text-[10px] md:text-xs font-black leading-none">{contestant.votes || 0}</span>
+                        <span className="text-[7px] text-gray-500 font-black">VOTES</span>
                     </div>
-                    <div className="flex items-center gap-1 border-l border-white/10 pl-3 md:pl-6">
-                        <Eye className="w-3 h-3 text-blue-400" />
-                        <span className="text-white">{contestant.profileViews || 0} <span className="hidden md:inline text-gray-500 font-medium lowercase">views</span></span>
+                    
+                    <button 
+                        onClick={handlePowerLike}
+                        disabled={isLiking}
+                        className={cn(
+                            "flex items-center gap-1.5 border-x border-white/10 px-2 md:px-4 transition-all duration-300 group",
+                            isLiking ? "animate-pulse scale-110" : "hover:scale-110 active:scale-95"
+                        )}
+                    >
+                        {isLiking ? (
+                            <Loader2 className="w-3 h-3 animate-spin text-pink-500" />
+                        ) : (
+                            <Heart className="w-3.5 h-3.5 text-pink-500 fill-pink-500/20 group-hover:fill-pink-500 transition-colors" />
+                        )}
+                        <span className="text-white text-[10px] md:text-xs font-black leading-none">
+                            {contestant.powerLikesCount || 0}
+                        </span>
+                    </button>
+
+                    <div className="flex items-center gap-1">
+                        <Eye className="w-3.5 h-3.5 text-blue-400" />
+                        <span className="text-white text-[10px] md:text-xs font-black leading-none">{contestant.profileViews || 0}</span>
                     </div>
                 </div>
             </div>
 
-            <div className="space-y-2 md:space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="space-y-2 md:space-y-4">
                 <div className="bg-black/30 p-2 md:p-3 rounded-xl md:rounded-2xl border border-white/5">
                     <div className="flex items-center justify-between mb-1 md:mb-2">
                         <label className="text-[8px] md:text-[10px] uppercase tracking-wider text-gray-400 font-bold">Votes</label>
@@ -137,7 +203,7 @@ function ContestantCard({ contestant, index, user, onVoteSuccess }: { contestant
                 </div>
 
                 <Button
-                    onClick={handleVoteClick}
+                    onClick={(e) => { e.stopPropagation(); if(voteCount < 1) { toast.error("Enter votes"); return; } initializePayment(onSuccess, onClose); }}
                     className="w-full h-9 md:h-12 bg-gradient-to-r from-pink-600 to-orange-600 hover:from-pink-500 hover:to-orange-500 text-white font-black text-xs md:text-lg shadow-[0_0_20px_rgba(236,72,153,0.4)] transition-all active:scale-[0.98]"
                 >
                     VOTE
@@ -166,7 +232,10 @@ function ContestantCard({ contestant, index, user, onVoteSuccess }: { contestant
                 <div className="space-y-4 md:space-y-6">
                     <div className="group">
                         <span className="text-[8px] md:text-[10px] uppercase tracking-[0.2em] text-pink-400 font-black block mb-0.5">Full Name</span>
-                        <p className="text-sm md:text-lg text-white font-medium leading-tight">{contestant.fullName || contestant.name}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm md:text-lg text-white font-medium leading-tight">{contestant.fullName || contestant.name}</p>
+                          <VerifiedBadge user={contestant} />
+                        </div>
                     </div>
 
                     <div className="grid grid-cols-1 gap-3 md:gap-6">
@@ -212,7 +281,7 @@ function ContestantCard({ contestant, index, user, onVoteSuccess }: { contestant
   );
 }
 
-export default function ContestantsView({ user }: ContestantsViewProps) {
+export default function ContestantsView({ user, onUserClick }: ContestantsViewProps) {
   const [contestants, setContestants] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
@@ -292,6 +361,12 @@ export default function ContestantsView({ user }: ContestantsViewProps) {
     }
   };
 
+  const handlePowerLikeSuccess = (contestantId: string) => {
+    setContestants(contestants.map(c => 
+      c.id === contestantId ? { ...c, powerLikesCount: (c.powerLikesCount || 0) + 1 } : c
+    ));
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center h-full">
@@ -303,7 +378,7 @@ export default function ContestantsView({ user }: ContestantsViewProps) {
   const sortedContestants = [...contestants].sort((a, b) => (b.votes || 0) - (a.votes || 0));
 
   return (
-    <div className="h-full overflow-y-auto bg-gradient-to-b from-black to-purple-950/20">
+    <div className="h-full overflow-y-auto bg-gradient-to-b from-black to-purple-950/20 no-scrollbar">
       <HeroSection />
       <div className="max-w-6xl mx-auto p-3 md:p-8">
         <div className="mb-6 md:mb-10 text-center">
@@ -323,13 +398,18 @@ export default function ContestantsView({ user }: ContestantsViewProps) {
               <div 
                 key={contestant.id} 
                 id={`contestant-${contestant.id}`}
-                className={highlightedId === contestant.id ? "ring-4 ring-pink-500 rounded-xl shadow-[0_0_30px_rgba(236,72,153,0.6)] transition-all duration-1000" : "transition-all duration-1000"}
+                className={cn(
+                    "transition-all duration-1000",
+                    highlightedId === contestant.id ? "ring-4 ring-pink-500 rounded-xl shadow-[0_0_30px_rgba(236,72,153,0.6)]" : ""
+                )}
               >
                 <ContestantCard 
                     contestant={contestant}
                     index={index}
                     user={user}
                     onVoteSuccess={handleVoteSuccess}
+                    onPowerLikeSuccess={handlePowerLikeSuccess}
+                    onUserClick={onUserClick}
                 />
               </div>
             ))}

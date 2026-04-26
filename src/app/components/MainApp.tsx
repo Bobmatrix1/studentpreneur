@@ -4,7 +4,9 @@ import { Tabs, TabsContent } from './ui/tabs';
 import { SidebarContent } from './Sidebar';
 import { Sheet, SheetContent, SheetTrigger, SheetHeader, SheetTitle, SheetDescription } from './ui/sheet';
 import { Button } from './ui/button';
-import { Menu, Bell } from 'lucide-react';
+import { Menu, Bell, Store } from 'lucide-react';
+import ChoiceComponent from './ChoicePage';
+import RegisterContestantComponent from './RegisterContestantPage';
 import SocialFeed from './SocialFeed';
 import ContestantsView from './ContestantsView';
 import LiveArena from './LiveArena';
@@ -15,12 +17,19 @@ import SpinToWin from './SpinToWin';
 import Wallet from './Wallet';
 import WheelCreator from './WheelCreator';
 import CreatorWheelDashboard from './CreatorWheelDashboard';
-import ContestantProfile from './ContestantProfile';
-import { collection, query, where, onSnapshot, doc } from 'firebase/firestore';
+import UserProfilePage from './UserProfilePage';
+import ResourcesStore from './ResourcesStore';
+import LandingPage from './LandingPage';
+import VerificationPage from './VerificationPage';
+import Leaderboard from './Leaderboard';
+import NotificationsPage from './NotificationsPage';
+import PublicProfile from './PublicProfile';
+import { collection, query, where, onSnapshot, doc, updateDoc } from 'firebase/firestore';
 import { db } from '../../utils/firebase';
 import BroadcastPopup from './BroadcastPopup';
 import Footer from './Footer';
 import { useLocation } from 'react-router-dom';
+import { AnimatePresence } from 'motion/react';
 
 interface MainAppProps {
   user: any;
@@ -32,14 +41,18 @@ interface MainAppProps {
 
 export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
   const location = useLocation();
-  const [activeTab, setActiveTab] = useState(initialTab || 'contestants');
+  const [activeTab, setActiveTab] = useState(initialTab || 'feed');
+  const [viewingProfileId, setViewingProfileId] = useState<string | null>(null);
+  const [preSelectedChatUserId, setPreSelectedChatUserId] = useState<string | null>(null);
+  const [preSelectedNotificationId, setPreSelectedNotificationId] = useState<string | null>(null);
+  const [highlightPostId, setHighlightPostId] = useState<string | null>(null);
+  const [highlightCommentId, setHighlightCommentId] = useState<string | null>(null);
   const [showNotifications, setShowNotifications] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [siteContent, setSiteContent] = useState<any>({});
   const [creatorWheels, setCreatorWheels] = useState<any[]>([]);
 
-  // Sync tab with route if initialTab or navigation state changes
   useEffect(() => {
     if (initialTab) {
       setActiveTab(initialTab);
@@ -49,14 +62,12 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
   }, [initialTab, location.state]);
 
   useEffect(() => {
-    // Listen to Site Content
     const unsubContent = onSnapshot(doc(db, "site_content", "main"), (doc) => {
         if (doc.exists()) setSiteContent(doc.data());
     });
     return () => unsubContent();
   }, []);
 
-  // Listen for Creator Wheels (Always listen for logged in user)
   useEffect(() => {
     if (user?.uid) {
         const q = query(collection(db, "wheels"), where("creatorId", "==", user.uid));
@@ -67,17 +78,10 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
     }
   }, [user?.uid]);
 
-  // Live Unread Counter Logic
   useEffect(() => {
     if (!user?.uid) return;
-
-    // 1. Personal Notifications
     const qPersonal = query(collection(db, "notifications"), where("userId", "==", user.uid));
-    
-    // 2. Announcements
     const qAnnouncements = query(collection(db, "announcements"));
-
-    // 3. Read Receipts
     const qReceipts = query(collection(db, "read_receipts"), where("userId", "==", user.uid));
 
     let personalUnread = 0;
@@ -92,36 +96,57 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
     const unsubPersonal = onSnapshot(qPersonal, (snap) => {
         personalUnread = snap.docs.filter(d => !d.data().read).length;
         updateCount();
-    });
+    }, (err) => console.error("Personal Notifications Error:", err));
 
     const unsubAnnouncements = onSnapshot(qAnnouncements, (snap) => {
         announcementTotal = snap.docs.length;
         updateCount();
-    });
+    }, (err) => console.error("Announcements Error:", err));
 
     const unsubReceipts = onSnapshot(qReceipts, (snap) => {
         readAnnouncementIds = new Set(snap.docs.map(d => d.data().announcementId));
         updateCount();
-    });
+    }, (err) => console.error("Receipts Error:", err));
 
-    return () => {
-        unsubPersonal();
-        unsubAnnouncements();
-        unsubReceipts();
-    };
+    return () => { unsubPersonal(); unsubAnnouncements(); unsubReceipts(); };
   }, [user?.uid]);
 
   const handleWheelCreated = () => {
-    // After wheel creation, maybe redirect to a different tab or show a success message
-    // Staying on 'spin' tab but since wheels will be > 0, it should show dashboard
     toast.success("Your wheel has been submitted for approval!");
+  };
+
+  const renderVotingContent = () => {
+    // 1. If user has no role or is a default student, show ChoiceComponent
+    if (!user.role || user.role === 'student') {
+      return <ChoiceComponent user={user} isEmbed={true} />;
+    }
+    
+    // 2. If user is contestant_pending, show RegisterContestantComponent
+    if (user.role === 'contestant_pending') {
+      return (
+        <RegisterContestantComponent 
+          user={user} 
+          isEmbed={true}
+          onBack={async () => {
+            // Reset role to null to go back to choice
+            try {
+                await updateDoc(doc(db, "users", user.uid), { role: null });
+            } catch (err) {
+                toast.error("Failed to go back");
+            }
+          }} 
+        />
+      );
+    }
+    
+    // 3. Otherwise show the normal ContestantsView
+    return <ContestantsView user={user} onUserClick={setViewingProfileId} />;
   };
 
   return (
     <div className="flex h-screen bg-black text-white overflow-hidden">
       <BroadcastPopup currentPage={activeTab} />
       
-      {/* Desktop Sidebar */}
       <div className="hidden md:flex w-64 flex-col">
          <SidebarContent 
             user={user}
@@ -133,12 +158,9 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
          />
       </div>
 
-      {/* Main Area */}
       <div className="flex-1 flex flex-col min-w-0">
-         {/* Top Bar */}
          <div className="flex items-center justify-between px-4 py-3 bg-gradient-to-r from-purple-900 to-pink-900 border-b border-gray-800 shrink-0">
             <div className="flex items-center gap-2">
-               {/* Mobile Trigger */}
                <Sheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
                  <SheetTrigger asChild>
                    <Button variant="ghost" size="icon" className="md:hidden text-white -ml-2 mr-1 hover:bg-white/10">
@@ -148,7 +170,7 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                  <SheetContent side="left" className="p-0 w-72 bg-transparent border-none shadow-none text-white">
                    <SheetHeader className="sr-only">
                      <SheetTitle>Navigation Menu</SheetTitle>
-                     <SheetDescription>Mobile navigation sidebar</SheetDescription>
+                     <SheetDescription>Access all app sections and profile settings</SheetDescription>
                    </SheetHeader>
                    <SidebarContent 
                       user={user}
@@ -161,7 +183,6 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                    />
                  </SheetContent>
                </Sheet>
-
                <span className="text-2xl md:hidden">🚀</span>
                <h1 className="text-xl font-extrabold bg-gradient-to-r from-pink-400 to-orange-400 bg-clip-text text-transparent truncate">
                  StudentPreneur
@@ -180,64 +201,86 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                   </span>
                 )}
               </button>
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-full bg-gradient-to-r from-pink-500 to-orange-500 flex items-center justify-center border border-white/10">
-                  {user.name?.[0]?.toUpperCase() || '?'}
+              <div className="flex items-center gap-2 cursor-pointer group" onClick={() => setActiveTab('profile')}>
+                <div className="w-8 h-8 rounded-full border border-white/20 overflow-hidden bg-gradient-to-r from-pink-500 to-orange-500 flex items-center justify-center transition-transform group-hover:scale-105 group-active:scale-95">
+                  {user.profileUrl ? (
+                      <img src={user.profileUrl} className="w-full h-full object-cover" />
+                  ) : (
+                      <span className="text-xs font-bold text-white">{user.name?.[0]?.toUpperCase() || '?'}</span>
+                  )}
                 </div>
-                <span className="text-sm text-gray-300 hidden sm:inline">{user.name}</span>
+                <span className="text-sm text-gray-300 hidden sm:inline font-medium group-hover:text-white transition-colors">{user.name}</span>
               </div>
             </div>
          </div>
 
-         {/* Content */}
          <div className="flex-1 overflow-hidden relative flex flex-col">
             {showNotifications && (
                <>
-                 {/* Click-outside backdrop */}
-                 <div 
-                    className="fixed inset-0 z-40 bg-black/5" 
-                    onClick={() => setShowNotifications(false)} 
-                 />
-                 <NotificationsPanel
-                    user={user}
-                    onClose={() => setShowNotifications(false)}
+                 <div className="fixed inset-0 z-40 bg-black/5" onClick={() => setShowNotifications(false)} />
+                 <NotificationsPanel 
+                    user={user} 
+                    onClose={() => setShowNotifications(false)} 
+                    onTabChange={setActiveTab} 
+                    onSelectNotification={setPreSelectedNotificationId}
                  />
                </>
             )}
             
             <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full flex-1 flex flex-col min-h-0">
+               <TabsContent value="landing" className="flex-1 overflow-auto m-0 outline-none">
+                  <div className="min-h-full flex flex-col">
+                     <div className="flex-1"><LandingPage isTab={true} /></div>
+                  </div>
+               </TabsContent>
+
+               <TabsContent value="notifications" className="flex-1 overflow-auto m-0 outline-none">
+                  <NotificationsPage 
+                    user={user} 
+                    onUserClick={setViewingProfileId} 
+                    preSelectedId={preSelectedNotificationId}
+                    onClearPreSelected={() => setPreSelectedNotificationId(null)}
+                    onViewPost={(postId, commentId) => {
+                        setHighlightPostId(postId);
+                        setHighlightCommentId(commentId || null);
+                        setActiveTab('feed');
+                    }}
+                  />
+               </TabsContent>
+
                <TabsContent value="contestants" className="flex-1 overflow-auto m-0 outline-none">
                   <div className="min-h-full flex flex-col">
-                     <div className="flex-1">
-                        <ContestantsView user={user} />
-                     </div>
+                     <div className="flex-1">{renderVotingContent()}</div>
                      <Footer socials={siteContent} />
                   </div>
                </TabsContent>
 
-               <TabsContent value="feed" className="flex-1 overflow-auto m-0 outline-none">
-                  <div className="min-h-full flex flex-col">
-                     <div className="flex-1">
-                        <SocialFeed user={user} />
-                     </div>
-                     <Footer socials={siteContent} />
+               <TabsContent value="feed" className="flex-1 h-full m-0 outline-none overflow-hidden flex flex-col">
+                  <div className="flex-1 min-h-0 flex flex-col">
+                     <SocialFeed 
+                        user={user} 
+                        onUserClick={setViewingProfileId} 
+                        onTabChange={setActiveTab}
+                        highlightPostId={highlightPostId}
+                        highlightCommentId={highlightCommentId}
+                        onClearHighlight={() => {
+                            setHighlightPostId(null);
+                            setHighlightCommentId(null);
+                        }}
+                     />
                   </div>
                </TabsContent>
 
                <TabsContent value="wallet" className="flex-1 overflow-auto m-0 outline-none">
                   <div className="min-h-full flex flex-col">
-                     <div className="flex-1">
-                        <Wallet user={user} />
-                     </div>
+                     <div className="flex-1"><Wallet user={user} /></div>
                      <Footer socials={siteContent} />
                   </div>
                </TabsContent>
 
                <TabsContent value="live" className="flex-1 overflow-auto m-0 outline-none">
                   <div className="min-h-full flex flex-col">
-                     <div className="flex-1">
-                        <LiveArena user={user} />
-                     </div>
+                     <div className="flex-1"><LiveArena user={user} /></div>
                      <Footer socials={siteContent} />
                   </div>
                </TabsContent>
@@ -258,14 +301,38 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                </TabsContent>
 
                <TabsContent value="chat" className="flex-1 overflow-auto m-0 outline-none">
-                  <ChatView user={user} />
+                  <ChatView 
+                    user={user} 
+                    onUserClick={setViewingProfileId} 
+                    preSelectedUserId={preSelectedChatUserId}
+                    onClearSelection={() => setPreSelectedChatUserId(null)}
+                  />
                </TabsContent>
 
                <TabsContent value="profile" className="flex-1 overflow-auto m-0 outline-none">
                   <div className="min-h-full flex flex-col">
-                     <div className="flex-1">
-                        <ContestantProfile user={user} />
-                     </div>
+                     <div className="flex-1"><UserProfilePage user={user} onUserClick={setViewingProfileId} /></div>
+                     <Footer socials={siteContent} />
+                  </div>
+               </TabsContent>
+
+               <TabsContent value="resources" className="flex-1 overflow-auto m-0 outline-none">
+                  <div className="min-h-full flex flex-col">
+                     <div className="flex-1"><ResourcesStore user={user} /></div>
+                     <Footer socials={siteContent} />
+                  </div>
+               </TabsContent>
+
+               <TabsContent value="verification" className="flex-1 overflow-auto m-0 outline-none">
+                  <div className="min-h-full flex flex-col">
+                     <div className="flex-1"><VerificationPage user={user} /></div>
+                     <Footer socials={siteContent} />
+                  </div>
+               </TabsContent>
+
+               <TabsContent value="leaderboard" className="flex-1 overflow-auto m-0 outline-none">
+                  <div className="min-h-full flex flex-col">
+                     <div className="flex-1"><Leaderboard user={user} onUserClick={setViewingProfileId} /></div>
                      <Footer socials={siteContent} />
                   </div>
                </TabsContent>
@@ -278,6 +345,30 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
             </Tabs>
          </div>
       </div>
+
+      <AnimatePresence>
+        {viewingProfileId && (
+            <PublicProfile 
+                userId={viewingProfileId} 
+                currentUser={user} 
+                onClose={() => setViewingProfileId(null)}
+                onUserClick={(uid) => setViewingProfileId(uid)}
+                onMessage={(uid) => {
+                    setViewingProfileId(null);
+                    setPreSelectedChatUserId(uid);
+                    setActiveTab('chat');
+                }}
+                onOpenComments={(postId) => {
+                    setViewingProfileId(null);
+                    setActiveTab('feed');
+                    setTimeout(() => {
+                        const target = document.getElementById(`post-${postId}`);
+                        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }, 500);
+                }}
+            />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

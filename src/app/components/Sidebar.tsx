@@ -1,4 +1,4 @@
-import { Home, Users, Radio, Gift, MessageCircle, Shield, LogOut, Rocket, User, Instagram, Facebook, Download, Wallet } from 'lucide-react';
+import { Home, Users, Radio, Gift, MessageCircle, Shield, LogOut, Rocket, User, Instagram, Facebook, Download, Wallet, Store, ShieldCheck, Trophy, Bell } from 'lucide-react';
 import { cn } from './ui/utils';
 import { Button } from './ui/button';
 import { motion } from 'motion/react';
@@ -54,24 +54,26 @@ export function SidebarContent({ user, activeTab, onTabChange, isAdmin, onSignOu
   };
 
   const navItems = [
-    { id: 'contestants', icon: Users, label: 'Vote' },
-    { id: 'feed', icon: Home, label: 'Feed' },
-    { id: 'wallet', icon: Wallet, label: 'Wallet' },
-    { id: 'spin', icon: Gift, label: 'Spin' },
+    { id: 'profile', icon: User, label: 'Profile' },
+    { id: 'landing', icon: Home, label: 'Home' },
+    { id: 'notifications', icon: Bell, label: 'Notifications' },
+    { id: 'feed', icon: Radio, label: 'Feed' },
     { id: 'chat', icon: MessageCircle, label: 'Chat' },
+    { id: 'wallet', icon: Wallet, label: 'Wallet' },
+    { id: 'contestants', icon: Users, label: 'Vote' },
+    { id: 'verification', icon: ShieldCheck, label: 'Get Verified' },
+    { id: 'leaderboard', icon: Trophy, label: 'Leaderboard' },
+    { id: 'resources', icon: Store, label: 'Resources' },
+    { id: 'spin', icon: Gift, label: 'Spin' },
     { id: 'live', icon: Radio, label: 'Live' },
   ];
-
-  if (user?.role === 'contestant') {
-    navItems.splice(1, 0, { id: 'profile', icon: User, label: 'My Profile' });
-  }
 
   if (isAdmin) {
     navItems.push({ id: 'admin', icon: Shield, label: 'Admin' });
   }
 
   return (
-    <div className={cn("flex flex-col h-full bg-black/40 backdrop-blur-2xl border-r border-white/10 shadow-2xl rounded-r-[2rem] overflow-hidden", className)}>
+    <div className={cn("flex flex-col h-full bg-black/60 backdrop-blur-lg border-r border-white/10 shadow-2xl rounded-r-[2rem] overflow-hidden will-change-transform", className)}>
       {/* Logo Area for Desktop */}
       <div className="p-6 flex items-center gap-3 border-b border-white/5">
         <div className="p-2 bg-gradient-to-br from-pink-500/20 to-orange-500/20 rounded-lg border border-pink-500/20">
@@ -96,7 +98,7 @@ export function SidebarContent({ user, activeTab, onTabChange, isAdmin, onSignOu
                 if (onCloseMobile) onCloseMobile();
               }}
               className={cn(
-                "w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl transition-all duration-300 group relative overflow-hidden",
+                "w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl transition-[background-color,border-color,color,transform] duration-200 group relative overflow-hidden",
                 isActive 
                   ? "bg-white/10 text-white border border-white/10 shadow-[0_0_20px_rgba(236,72,153,0.15)]" 
                   : "text-gray-400 hover:bg-white/5 hover:text-white border border-transparent hover:border-white/5"
@@ -107,10 +109,10 @@ export function SidebarContent({ user, activeTab, onTabChange, isAdmin, onSignOu
                   layoutId="activeTab"
                   className="absolute inset-0 bg-gradient-to-r from-pink-600/20 to-orange-600/20"
                   initial={false}
-                  transition={{ type: "spring", stiffness: 300, damping: 30 }}
+                  transition={{ type: "spring", stiffness: 400, damping: 35 }}
                 />
               )}
-              <Icon className={cn("w-5 h-5 transition-all duration-300 relative z-10", isActive ? "text-pink-500 scale-110" : "text-gray-500 group-hover:text-gray-300")} />
+              <Icon className={cn("w-5 h-5 transition-transform duration-200 relative z-10", isActive ? "text-pink-500 scale-110" : "text-gray-500 group-hover:text-gray-300")} />
               <span className="font-semibold relative z-10">{item.label}</span>
               {isActive && (
                 <div className="ml-auto w-1.5 h-1.5 rounded-full bg-pink-500 shadow-[0_0_10px_rgba(236,72,153,0.8)] relative z-10" />
