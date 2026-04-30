@@ -10,22 +10,37 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'masked-icon.svg'],
+      includeAssets: [
+        'favicon_io/favicon.ico', 
+        'favicon_io/apple-touch-icon.png', 
+        'logo.svg', 
+        'logo.png'
+      ],
       manifest: {
-        name: 'StudentPreneur Voting',
+        name: 'StudentPreneur Ecosystem',
         short_name: 'StudentPreneur',
-        description: 'Vote for your favorite student entrepreneurs!',
+        description: 'The global ecosystem for African student builders and entrepreneurs.',
         theme_color: '#000000',
+        background_color: '#000000',
+        display: 'standalone',
+        orientation: 'portrait',
         icons: [
           {
-            src: 'pwa-192x192.png',
+            src: 'logo-192x192.png',
             sizes: '192x192',
-            type: 'image/png'
+            type: 'image/png',
+            purpose: 'any maskable'
           },
           {
-            src: 'pwa-512x512.png',
+            src: 'logo-512x512.png',
             sizes: '512x512',
-            type: 'image/png'
+            type: 'image/png',
+            purpose: 'any maskable'
+          },
+          {
+              src: 'logo-384x384.png',
+              sizes: '384x384',
+              type: 'image/png'
           }
         ]
       }

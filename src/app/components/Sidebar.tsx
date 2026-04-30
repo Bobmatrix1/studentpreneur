@@ -76,8 +76,8 @@ export function SidebarContent({ user, activeTab, onTabChange, isAdmin, onSignOu
     <div className={cn("flex flex-col h-full bg-black/60 backdrop-blur-lg border-r border-white/10 shadow-2xl rounded-r-[2rem] overflow-hidden will-change-transform", className)}>
       {/* Logo Area for Desktop */}
       <div className="p-6 flex items-center gap-3 border-b border-white/5">
-        <div className="p-2 bg-gradient-to-br from-pink-500/20 to-orange-500/20 rounded-lg border border-pink-500/20">
-          <Rocket className="w-6 h-6 text-pink-500" />
+        <div className="w-10 h-10 bg-zinc-900 border border-white/10 rounded-xl flex items-center justify-center shadow-xl overflow-hidden p-1.5">
+          <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
         </div>
         <span className="text-xl font-black bg-gradient-to-r from-pink-400 via-orange-400 to-yellow-400 bg-clip-text text-transparent tracking-tight">
           StudentPreneur

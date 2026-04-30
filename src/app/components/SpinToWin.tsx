@@ -290,8 +290,12 @@ export default function SpinToWin({ user, onTabChange }: SpinToWinProps) {
 
       {!user.hasPaidForWheelCreation && user.role !== 'admin' ? (
           <div className="w-full max-w-lg mb-8 p-6 bg-gradient-to-r from-purple-900/40 to-pink-900/40 rounded-3xl border border-white/10 text-center text-white">
-              <h3 className="text-xl font-black mb-2 uppercase tracking-tighter text-center">Become a Wheel Creator! 🚀</h3>
-              <p className="text-gray-400 text-sm mb-4 text-center">Pay ₦1,000 once to unlock the ability to create your own custom wheel and rewards.</p>
+              <h3 className="text-xl font-black mb-2 uppercase tracking-tighter text-center flex items-center justify-center gap-2">
+                Become a Wheel Creator! 
+                <div className="w-5 h-5 bg-zinc-900 border border-white/10 rounded flex items-center justify-center p-0.5 overflow-hidden">
+                  <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
+                </div>
+              </h3>              <p className="text-gray-400 text-sm mb-4 text-center">Pay ₦1,000 once to unlock the ability to create your own custom wheel and rewards.</p>
               <Button onClick={startPayment} className="bg-white text-black hover:bg-gray-200 font-bold px-8 h-12 w-full sm:w-auto">
                   <Plus className="w-4 h-4 mr-2" /> CREATE MY OWN WHEEL GAME (₦1,000)
               </Button>

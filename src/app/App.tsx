@@ -7,6 +7,7 @@ import { ref as databaseRef, onValue, set, onDisconnect, serverTimestamp, off } 
 import { BrowserRouter, Routes, Route, useNavigate, Navigate, useLocation } from 'react-router-dom';
 import { auth, db, rtdb, messaging } from '../utils/firebase';
 import SplashScreen from './components/SplashScreen';
+import PWAInstallPrompt from './components/PWAInstallPrompt';
 import AuthPage from './components/AuthPage';
 import ChoicePage from './components/ChoicePage';
 import RegisterContestantPage from './components/RegisterContestantPage';
@@ -180,6 +181,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <ScrollToTop />
+      <PWAInstallPrompt />
       <Routes>
         {/* Public Routes */}
         <Route path="/" element={<LandingPage />} />

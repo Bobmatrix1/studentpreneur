@@ -425,7 +425,7 @@ export default function Wallet({ user }: WalletProps) {
                                 {showFullId ? user.uid : `**** **** **** ${user.uid.slice(-4)}`}
                             </p>
                             <button onClick={() => setShowFullId(!showFullId)} className="p-1 hover:bg-white/10 rounded-full transition-colors text-white">
-                                {showFullId ? <Lucide.EyeOff className="w-3.5 h-3.5" /> : <Lucide.Eye className="w-3.5 h-3.5" />}
+                                {showFullId ? <Lucide.Eye className="w-3.5 h-3.5" /> : <Lucide.EyeOff className="w-3.5 h-3.5" />}
                             </button>
                             <button onClick={handleCopyId} className="p-1 hover:bg-white/10 rounded-full transition-colors text-white">
                                 <Lucide.Copy className="w-3.5 h-3.5" />

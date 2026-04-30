@@ -247,7 +247,9 @@ export default function RegisterContestantPage({ user, onBack, isEmbed }: Regist
             </button>
 
             <div className="mx-auto w-16 h-16 rounded-2xl bg-pink-600/10 flex items-center justify-center mb-4">
-                <Rocket className="w-8 h-8 text-pink-500 animate-pulse" />
+            <div className="w-16 h-16 bg-zinc-900 border border-white/10 rounded-2xl flex items-center justify-center shadow-2xl p-2.5 mb-2 overflow-hidden">
+              <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
+            </div>
             </div>
             
             <CardTitle className="text-3xl md:text-5xl font-black italic uppercase tracking-tighter text-white leading-tight">

@@ -386,7 +386,7 @@ export default function PartnerPage() {
                     { icon: <ShieldCheck className="w-10 h-10" />, title: "Brand Visibility", desc: "Gain massive exposure across 50+ African institutions and a digital network of 100k+ student founders." },
                     { icon: <Users className="w-10 h-10" />, title: "Talent Pipeline", desc: "Access the top 1% of student innovators for early-stage recruitment, internships, or acquisition." },
                     { icon: <Globe className="w-10 h-10" />, title: "UN Impact", desc: "Directly contribute to the UN Sustainable Development Goals by fostering economic growth and innovation." },
-                    { icon: <Rocket className="w-10 h-10" />, title: "Innovation Node", desc: "Stay ahead of market trends by observing the next generation of consumer behavior and technological leaps." }
+                    { icon: <div className="w-10 h-10 bg-zinc-900 border border-white/10 rounded-xl flex items-center justify-center p-1.5"><img src="/logo.svg" className="w-full h-full object-contain" /></div>, title: "Innovation Node", desc: "Stay ahead of market trends by observing the next generation of consumer behavior and technological leaps." }
                 ].map((b, i) => (
                     <div key={i} className="flex flex-col sm:flex-row gap-8 group">
                         <div className="shrink-0 w-20 h-20 rounded-[1.5rem] bg-zinc-900 border-2 border-white/5 flex items-center justify-center text-pink-500 shadow-2xl transition-all group-hover:bg-pink-600 group-hover:text-white group-hover:rotate-12 duration-500">

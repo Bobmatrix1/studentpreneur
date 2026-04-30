@@ -183,7 +183,9 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                    />
                  </SheetContent>
                </Sheet>
-               <span className="text-2xl md:hidden">🚀</span>
+               <div className="w-8 h-8 bg-zinc-900 border border-white/10 rounded-lg flex items-center justify-center p-1 overflow-hidden md:hidden">
+                  <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
+               </div>
                <h1 className="text-xl font-extrabold bg-gradient-to-r from-pink-400 to-orange-400 bg-clip-text text-transparent truncate">
                  StudentPreneur
                </h1>

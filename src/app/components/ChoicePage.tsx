@@ -131,7 +131,16 @@ export default function ChoicePage({ user, isEmbed }: ChoicePageProps) {
               className="h-full bg-zinc-950/50 backdrop-blur-xl border-white/5 group-hover:border-pink-500/50 transition-all cursor-pointer rounded-[3rem] p-10 flex flex-col relative overflow-hidden"
             >
               <div className="absolute top-0 right-0 p-8 opacity-5 group-hover:opacity-10 transition-opacity">
-                <Rocket className="w-40 h-40 text-pink-500" />
+            <motion.div 
+                animate={{ 
+                    scale: [1, 1.05, 1],
+                    rotate: [0, 5, -5, 0]
+                }}
+                transition={{ duration: 4, repeat: Infinity }}
+                className="w-40 h-40 bg-zinc-900 border border-white/10 rounded-[2.5rem] flex items-center justify-center shadow-2xl p-8 mb-4 overflow-hidden"
+            >
+                <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
+            </motion.div>
               </div>
 
               <div className="w-20 h-20 rounded-3xl bg-pink-600/10 border border-pink-500/20 flex items-center justify-center mb-8 shadow-2xl group-hover:scale-110 transition-transform">

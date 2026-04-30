@@ -23,7 +23,9 @@ export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="flex justify-between h-20 items-center">
               <div className="flex items-center gap-2">
-                <span className="text-3xl">🚀</span>
+                <div className="w-8 h-8 bg-zinc-900 border border-white/10 rounded-lg flex items-center justify-center p-1 overflow-hidden">
+                  <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
+                </div>
                 <span className="text-2xl font-black bg-gradient-to-r from-pink-500 to-orange-500 bg-clip-text text-transparent">
                   StudentPreneur
                 </span>
@@ -77,7 +79,9 @@ export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-full h-[500px] bg-gradient-to-b from-pink-900/20 to-transparent -z-10" />
         <div className="max-w-7xl mx-auto text-center">
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/5 border border-white/10 text-pink-400 text-sm font-medium mb-8 animate-bounce">
-            <Rocket className="w-4 h-4" />
+            <div className="w-5 h-5 bg-zinc-900 border border-white/10 rounded-sm flex items-center justify-center overflow-hidden p-0.5">
+              <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
+            </div>
             <span>Empowering the next generation of African entrepreneurs</span>
           </div>
           <h1 className="text-5xl md:text-7xl font-black mb-6 leading-tight">
@@ -237,7 +241,9 @@ export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
         <div className="max-w-7xl mx-auto grid md:grid-cols-4 gap-12 mb-16">
           <div className="col-span-1 md:col-span-2">
             <div className="flex items-center gap-2 mb-6">
-              <span className="text-3xl">🚀</span>
+              <div className="w-8 h-8 bg-zinc-900 border border-white/10 rounded-lg flex items-center justify-center p-1 overflow-hidden">
+                <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
+              </div>
               <span className="text-2xl font-black">StudentPreneur</span>
             </div>
             <p className="text-gray-400 max-w-sm mb-8">
