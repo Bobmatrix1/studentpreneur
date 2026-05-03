@@ -74,11 +74,11 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
       } else if (view === 'gifters') {
           score = u.giftsSentWeekly || 0;
       } else if (u.role === 'contestant') {
-        const socialImpact = ((u.likesGiven || 0) * 1) + ((u.commentsGiven || 0) * 2) + ((u.sharesGiven || 0) * 5);
+        const socialImpact = ((u.likesGiven || 0) * 1) + ((u.commentsGiven || 0) * 2) + ((u.sharesGiven || 0) * 5) + (u.echoesGiven || 0);
         const tokenImpact = (((u.spentTokens || 0) + (u.receivedTokens || 0)) / 10);
         score = ((u.votes || 0) * 10) + ((u.profileViews || 0) * 2) + tokenImpact + socialImpact;
       } else {
-        const socialImpact = ((u.likesGiven || 0) * 1) + ((u.commentsGiven || 0) * 2) + ((u.sharesGiven || 0) * 5);
+        const socialImpact = ((u.likesGiven || 0) * 1) + ((u.commentsGiven || 0) * 2) + ((u.sharesGiven || 0) * 5) + (u.echoesGiven || 0);
         const tokenImpact = (((u.spentTokens || 0) + (u.receivedTokens || 0)) / 10);
         score = ((u.votesCast || 0) * 5) + tokenImpact + socialImpact;
       }

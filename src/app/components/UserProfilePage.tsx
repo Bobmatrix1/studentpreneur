@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { doc, onSnapshot, updateDoc, collection, query, where, getDocs, orderBy, limit } from 'firebase/firestore';
 import { updatePassword, reauthenticateWithCredential, EmailAuthProvider } from 'firebase/auth';
 import { auth, db } from '../../utils/firebase';
@@ -8,7 +9,7 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Textarea } from './ui/textarea';
 import { Badge } from './ui/badge';
-import { Camera, Loader2, Trophy, TrendingUp, Users, Zap, Clock, Star, Share2, Copy, ShieldLock, Eye, EyeOff, Lock } from 'lucide-react';
+import { Camera, Loader2, Trophy, TrendingUp, Users, Zap, Clock, Star, Share2, Copy, ShieldLock, Eye, EyeOff, Lock, ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import VerifiedBadge from './VerifiedBadge';
 import { cn, formatCount } from './ui/utils';
@@ -16,13 +17,20 @@ import { cn, formatCount } from './ui/utils';
 interface UserProfilePageProps {
   user: any;
   onUserClick: (userId: string) => void;
+  onBack?: () => void;
 }
 
-export default function UserProfilePage({ user, onUserClick }: UserProfilePageProps) {
+export default function UserProfilePage({ user, onUserClick, onBack }: UserProfilePageProps) {
+  const navigate = useNavigate();
   const [profile, setProfile] = useState<any>(user);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [passLoading, setPassLoading] = useState(false);
+
+  const handleBack = () => {
+    if (onBack) onBack();
+    else navigate(-1);
+  };
   
   const [formData, setFormData] = useState({
     firstName: user.firstName || user.name?.split(' ')[0] || '',
@@ -154,7 +162,7 @@ export default function UserProfilePage({ user, onUserClick }: UserProfilePagePr
 
   const impactScore = useMemo(() => {
     let base = 0;
-    const socialImpact = ((profile.likesGiven || 0) * 1) + ((profile.commentsGiven || 0) * 2) + ((profile.sharesGiven || 0) * 5);
+    const socialImpact = ((profile.likesGiven || 0) * 1) + ((profile.commentsGiven || 0) * 2) + ((profile.sharesGiven || 0) * 5) + (profile.echoesGiven || 0);
     const tokenImpact = (((profile.spentTokens || 0) + (profile.receivedTokens || 0)) / 10);
     
     if (profile.role === 'contestant') {
@@ -166,7 +174,20 @@ export default function UserProfilePage({ user, onUserClick }: UserProfilePagePr
   }, [profile]);
 
   return (
-    <div className="h-full overflow-y-auto bg-black pb-32 no-scrollbar">
+    <div className="h-full overflow-y-auto bg-black pb-32 no-scrollbar relative">
+      <style dangerouslySetInnerHTML={{ __html: `.no-scrollbar::-webkit-scrollbar { display: none !important; } .no-scrollbar { -ms-overflow-style: none !important; scrollbar-width: none !important; }`}} />
+      
+      {/* Sticky Navbar */}
+      <div className="sticky top-0 z-50 bg-black/80 backdrop-blur-md border-b border-white/5 p-4 flex items-center gap-4">
+        <button 
+            onClick={handleBack} 
+            className="p-2 rounded-full hover:bg-white/10 text-white transition-colors"
+        >
+            <ArrowLeft className="w-6 h-6" />
+        </button>
+        <h2 className="text-sm font-black uppercase tracking-widest text-white">Edit Profile</h2>
+      </div>
+
       <div className="max-w-4xl mx-auto p-4 md:p-8 space-y-8">
         
         {/* Header Section */}

@@ -160,14 +160,32 @@ export default function PostComments({ postId, user, onClose, onUserClick, highl
         commentData.repliedToId = replyTo.userId;
         commentData.repliedToName = replyTo.userName;
       }
+// Check if user has already commented on this post for impact awarding
+const userCommentsQuery = query(
+    collection(db, "posts", postId, "comments"),
+    where("userId", "==", user.uid),
+    limit(1)
+);
+const existingComments = await getDocs(userCommentsQuery);
+const isFirstComment = existingComments.empty;
 
-      const docRef = await addDoc(collection(db, "posts", postId, "comments"), commentData);
-      const postRef = doc(db, "posts", postId);
-      await updateDoc(postRef, { comments: increment(1) });
-      await updateDoc(doc(db, "users", user.uid), { 
-          engagementCountWeekly: increment(1),
-          commentsGiven: increment(1)
-      });
+const docRef = await addDoc(collection(db, "posts", postId, "comments"), commentData);
+
+// Update post count
+await updateDoc(postRef, { comments: increment(1) });
+
+// Only award impact points if it's their first time commenting on this post
+if (isFirstComment) {
+    await updateDoc(doc(db, "users", user.uid), { 
+        engagementCountWeekly: increment(1),
+        commentsGiven: increment(1)
+    });
+} else {
+    // Still increment weekly count but no extra impact points
+    await updateDoc(doc(db, "users", user.uid), { 
+        engagementCountWeekly: increment(1)
+    });
+}
 
       await handleMentionNotification(newComment.trim(), docRef.id);
 
@@ -218,6 +236,24 @@ export default function PostComments({ postId, user, onClose, onUserClick, highl
 
       const descendantIds = getDescendantIds(commentId);
       const idsToDelete = [commentId, ...descendantIds];
+      
+      // Impact logic: if the user deletes their own comment, check if they have any others left on this post
+      const targetComment = allComments.find(c => c.id === commentId);
+      if (targetComment && targetComment.userId === user.uid) {
+          const userRemainingComments = allComments.filter(c => c.userId === user.uid && !idsToDelete.includes(c.id));
+          if (userRemainingComments.length === 0) {
+              // Deduct impact points
+              await updateDoc(doc(db, "users", user.uid), {
+                  engagementCountWeekly: increment(-1),
+                  commentsGiven: increment(-1)
+              });
+          } else {
+              // Just decrement weekly count as they still have a "first comment" presence
+              await updateDoc(doc(db, "users", user.uid), {
+                  engagementCountWeekly: increment(-1)
+              });
+          }
+      }
       
       const batch = writeBatch(db);
       let deletedCount = 0;

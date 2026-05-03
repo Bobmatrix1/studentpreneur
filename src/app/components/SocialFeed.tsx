@@ -8,12 +8,18 @@ import {
     Heart, MessageCircle, Share2, Play, Plus, Volume2, VolumeX, 
     Music2, Home, User as UserCircle, Send, Search, TrendingUp, 
     Users as FriendsIcon, Loader2, Camera, Film, X, MessageSquare, Eye,
-    Trash2, Gift
+    Trash2, Gift, MoreHorizontal, Repeat, ChevronUp
 } from 'lucide-react';
+import { 
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 import { 
     collection, query, where, orderBy, onSnapshot, doc, 
     updateDoc, arrayUnion, arrayRemove, increment, addDoc, 
-    serverTimestamp, deleteDoc, getDocs, getDoc, limit
+    serverTimestamp, deleteDoc, getDocs, getDoc, limit, writeBatch, runTransaction
 } from 'firebase/firestore';
 import { db } from '../../utils/firebase';
 import { cn, formatCount } from './ui/utils';
@@ -39,10 +45,17 @@ interface Post {
   mediaType?: 'image' | 'video';
   timestamp: any;
   likedBy: string[];
+  sharedBy?: string[];
   viewedBy?: string[];
   comments: number;
   isVerified?: boolean;
   receivedGifts?: Record<string, number>;
+  echoesCount?: number;
+  shares?: number;
+  isEcho?: boolean;
+  echoedBy?: string;
+  echoedByNickname?: string;
+  originalPostId?: string;
 }
 
 function PostGifts({ gifts }: { gifts?: Record<string, number> }) {
@@ -69,16 +82,30 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
     const [isPlaying, setIsPlaying] = useState(false);
     const [isMuted, setIsMuted] = useState(true);
     const [isGiftOpen, setIsGiftOpen] = useState(false);
+    const [hasEchoed, setHasEchoed] = useState(false);
     const isLiked = post.likedBy?.includes(user.uid);
 
+    useEffect(() => {
+        const targetId = post.originalPostId || post.id;
+        const unsub = onSnapshot(doc(db, "echoes", `${user.uid}_${targetId}`), (docSnap) => setHasEchoed(docSnap.exists()));
+        return () => unsub();
+    }, [post.id, user.uid, post.originalPostId]);
+
     const handleLike = async () => {
-        const postDocRef = doc(db, "posts", post.id);
+        const targetId = post.originalPostId || post.id;
+        const postDocRef = doc(db, "posts", targetId);
         const authorDocRef = doc(db, "users", post.userId);
         const userRef = doc(db, "users", user.uid);
         
         if (isLiked) {
             await updateDoc(postDocRef, { likedBy: arrayRemove(user.uid) });
             await updateDoc(authorDocRef, { totalLikes: increment(-1) });
+            if (user.uid !== post.userId) {
+                await updateDoc(userRef, { 
+                    engagementCountWeekly: increment(-1),
+                    likesGiven: increment(-1)
+                });
+            }
         } else {
             await updateDoc(postDocRef, { likedBy: arrayUnion(user.uid) });
             await updateDoc(authorDocRef, { totalLikes: increment(1) });
@@ -89,6 +116,55 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
                 });
             }
         }
+    };
+
+    const handleEcho = async () => {
+        const targetId = post.originalPostId || post.id;
+        if (user.uid === post.userId) return;
+        
+        const echoId = `${user.uid}_${targetId}`;
+        const echoRef = doc(db, "echoes", echoId);
+        const postRef = doc(db, "posts", targetId);
+        const userRef = doc(db, "users", user.uid);
+
+        try {
+            await runTransaction(db, async (transaction) => {
+                const echoSnap = await transaction.get(echoRef);
+                if (echoSnap.exists()) {
+                    transaction.delete(echoRef);
+                    transaction.update(postRef, { echoesCount: increment(-1) });
+                    transaction.update(userRef, { 
+                        engagementCountWeekly: increment(-1),
+                        echoesGiven: increment(-1)
+                    });
+                } else {
+                    transaction.set(echoRef, {
+                        userId: user.uid,
+                        userName: user.name,
+                        userNickname: user.nickname || user.name.replace(/\s+/g, '').toLowerCase(),
+                        originalPostId: targetId,
+                        timestamp: serverTimestamp()
+                    });
+                    transaction.update(postRef, { echoesCount: increment(1) });
+                    transaction.update(userRef, { 
+                        engagementCountWeekly: increment(1),
+                        echoesGiven: increment(1)
+                    });
+                    
+                    const notifRef = doc(collection(db, "notifications"));
+                    transaction.set(notifRef, {
+                        userId: post.userId,
+                        type: 'echo',
+                        title: 'Echoed your post! 🔁',
+                        message: `${user.name} echoed your post to their profile.`,
+                        postId: targetId,
+                        timestamp: new Date().toISOString(),
+                        read: false
+                    });
+                }
+            });
+            toast.success(hasEchoed ? "Echo removed" : "Post Echoed!");
+        } catch (e) { toast.error("Echo failed"); }
     };
 
     useEffect(() => {
@@ -125,6 +201,15 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
 
     return (
         <div id={`post-${post.id}`} className="snap-start h-full w-full relative bg-black flex flex-col justify-center overflow-hidden">
+            {post.isEcho && (
+                <div className="absolute top-16 left-4 z-30 flex items-center gap-2 bg-black/40 backdrop-blur-md px-3 py-1.5 rounded-full border border-white/5 animate-in slide-in-from-top-4">
+                    <Repeat className="w-3 h-3 text-pink-500" />
+                    <span className="text-[10px] font-black uppercase text-white/80 tracking-widest">
+                        @{post.echoedByNickname} Echoed
+                    </span>
+                </div>
+            )}
+            
             {post.mediaType === 'video' ? (
                 <div className="w-full h-full relative" onClick={() => {
                     if (videoRef.current) {
@@ -165,6 +250,10 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
                     <div className="p-3 rounded-full bg-black/40 backdrop-blur-md"><MessageCircle className="w-7 h-7 text-white" /></div>
                     <span className="text-white text-xs font-black drop-shadow-md">{formatCount(post.comments || 0)}</span>
                 </button>
+                <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); handleEcho(); }} className="flex flex-col items-center gap-1">
+                    <div className="p-3 rounded-full bg-black/40 backdrop-blur-md"><Repeat className={cn("w-7 h-7 text-white", hasEchoed && "text-pink-500")} /></div>
+                    <span className="text-white text-xs font-black drop-shadow-md">{formatCount(post.echoesCount || 0)}</span>
+                </button>
                 <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); setIsGiftOpen(true); }} className="flex flex-col items-center gap-1">
                     <div className="p-3 rounded-full bg-black/40 backdrop-blur-md border border-pink-500/20"><Gift className="w-7 h-7 text-pink-500" /></div>
                     <span className="text-white text-[10px] font-black drop-shadow-md uppercase tracking-tighter">Gift</span>
@@ -172,26 +261,36 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
                 <button 
                     onClick={async (e) => { 
                         (e.currentTarget as HTMLButtonElement).blur();
-                        const shareUrl = `${window.location.origin}/app/feed?post=${post.id}`;
-                        if (navigator.share) {
-                            await navigator.share({ title: 'StudentPreneur Post', url: shareUrl });
-                            await updateDoc(doc(db, "users", user.uid), { 
-                                engagementCountWeekly: increment(1),
-                                sharesGiven: increment(1)
-                            });
-                        } else {
-                            navigator.clipboard.writeText(shareUrl);
-                            toast.success("Link copied!");
-                            await updateDoc(doc(db, "users", user.uid), { 
-                                engagementCountWeekly: increment(1),
-                                sharesGiven: increment(1)
-                            });
-                        }
+                        const targetId = post.originalPostId || post.id;
+                        const shareUrl = `${window.location.origin}/app/feed?post=${targetId}`;
+                        const shareText = `Check out this post by @${post.userNickname || post.userName?.replace(/\s+/g, '').toLowerCase()} on StudentPreneur:\n\n"${post.content.substring(0, 100)}${post.content.length > 100 ? '...' : ''}"\n\nJoin the ecosystem to view!`;
+                        try {
+                            if (navigator.share) {
+                                await navigator.share({ title: 'StudentPreneur Post', text: shareText, url: shareUrl });
+                            } else {
+                                navigator.clipboard.writeText(`${shareText}\n\n${shareUrl}`);
+                                toast.success("Link copied!");
+                            }
+                            
+                            // Visual increment every time
+                            await updateDoc(doc(db, "posts", targetId), { shares: increment(1) });
+
+                            // Anti-Cheat: Only award impact once per user per post
+                            if (!post.sharedBy?.includes(user.uid)) {
+                                await updateDoc(doc(db, "posts", targetId), { 
+                                    sharedBy: arrayUnion(user.uid)
+                                });
+                                await updateDoc(doc(db, "users", user.uid), { 
+                                    engagementCountWeekly: increment(1),
+                                    sharesGiven: increment(1)
+                                });
+                            }
+                        } catch (e) { console.error(e); }
                     }} 
                     className="flex flex-col items-center gap-1 text-white"
                 >
                     <div className="p-3 rounded-full bg-black/40 backdrop-blur-md"><Share2 className="w-7 h-7 text-white" /></div>
-                    <span className="text-white text-xs font-black drop-shadow-md uppercase">Share</span>
+                    <span className="text-white text-xs font-black drop-shadow-md uppercase">{formatCount(post.shares || 0)} Share</span>
                 </button>
             </div>
 
@@ -222,7 +321,7 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
                         <DrawerTitle>Send a Gift</DrawerTitle>
                         <DrawerDescription>Support this builder with SP Tokens</DrawerDescription>
                     </DrawerHeader>
-                    <GiftPanel postId={post.id} recipientId={post.userId} currentUser={user} onClose={() => setIsGiftOpen(false)} />
+                    <GiftPanel postId={post.originalPostId || post.id} recipientId={post.userId} currentUser={user} onClose={() => setIsGiftOpen(false)} />
                 </DrawerContent>
             </Drawer>
         </div>
@@ -235,6 +334,13 @@ function ThoughtsPost({ post, user, onOpenComments, onUserClick }: { post: Post,
   const isOwner = user.uid === post.userId;
   const cardRef = useRef<HTMLDivElement>(null);
   const [isGiftOpen, setIsGiftOpen] = useState(false);
+  const [hasEchoed, setHasEchoed] = useState(false);
+
+  useEffect(() => {
+    const targetId = post.originalPostId || post.id;
+    const unsub = onSnapshot(doc(db, "echoes", `${user.uid}_${targetId}`), (docSnap) => setHasEchoed(docSnap.exists()));
+    return () => unsub();
+  }, [post.id, user.uid, post.originalPostId]);
 
   useEffect(() => {
     const observer = new IntersectionObserver((entries) => {
@@ -250,13 +356,20 @@ function ThoughtsPost({ post, user, onOpenComments, onUserClick }: { post: Post,
   }, [post.id, user.uid, post.viewedBy]);
 
   const handleLike = async () => {
-    const postDocRef = doc(db, "posts", post.id);
+    const targetId = post.originalPostId || post.id;
+    const postDocRef = doc(db, "posts", targetId);
     const authorDocRef = doc(db, "users", post.userId);
     const userRef = doc(db, "users", user.uid);
     try {
         if (isLiked) {
             await updateDoc(postDocRef, { likedBy: arrayRemove(user.uid) });
             await updateDoc(authorDocRef, { totalLikes: increment(-1) });
+            if (user.uid !== post.userId) {
+                await updateDoc(userRef, { 
+                    engagementCountWeekly: increment(-1),
+                    likesGiven: increment(-1)
+                });
+            }
         } else {
             await updateDoc(postDocRef, { likedBy: arrayUnion(user.uid) });
             await updateDoc(authorDocRef, { totalLikes: increment(1) });
@@ -266,6 +379,83 @@ function ThoughtsPost({ post, user, onOpenComments, onUserClick }: { post: Post,
                     likesGiven: increment(1)
                 });
             }
+        }
+    } catch (e) { console.error(e); }
+  };
+
+  const handleEcho = async () => {
+    const targetId = post.originalPostId || post.id;
+    if (user.uid === post.userId) return;
+    
+    const echoId = `${user.uid}_${targetId}`;
+    const echoRef = doc(db, "echoes", echoId);
+    const postRef = doc(db, "posts", targetId);
+    const userRef = doc(db, "users", user.uid);
+
+    try {
+        await runTransaction(db, async (transaction) => {
+            const echoSnap = await transaction.get(echoRef);
+            if (echoSnap.exists()) {
+                transaction.delete(echoRef);
+                transaction.update(postRef, { echoesCount: increment(-1) });
+                transaction.update(userRef, { 
+                    engagementCountWeekly: increment(-1),
+                    echoesGiven: increment(-1)
+                });
+            } else {
+                transaction.set(echoRef, {
+                    userId: user.uid,
+                    userName: user.name,
+                    userNickname: user.nickname || user.name.replace(/\s+/g, '').toLowerCase(),
+                    originalPostId: targetId,
+                    timestamp: serverTimestamp()
+                });
+                transaction.update(postRef, { echoesCount: increment(1) });
+                transaction.update(userRef, { 
+                    engagementCountWeekly: increment(1),
+                    echoesGiven: increment(1)
+                });
+                
+                const notifRef = doc(collection(db, "notifications"));
+                transaction.set(notifRef, {
+                    userId: post.userId,
+                    type: 'echo',
+                    title: 'Echoed your post! 🔁',
+                    message: `${user.name} echoed your post.`,
+                    postId: targetId,
+                    timestamp: new Date().toISOString(),
+                    read: false
+                });
+            }
+        });
+        toast.success(hasEchoed ? "Echo removed" : "Post Echoed!");
+    } catch (e) { toast.error("Echo failed"); }
+  };
+
+  const handleShare = async () => {
+    const targetId = post.originalPostId || post.id;
+    const shareUrl = `${window.location.origin}/app/feed?post=${targetId}`;
+    const shareText = `Check out this thought by @${post.userNickname || post.userName?.replace(/\s+/g, '').toLowerCase()} on StudentPreneur:\n\n"${post.content.substring(0, 100)}${post.content.length > 100 ? '...' : ''}"\n\nJoin the ecosystem to view!`;
+    try {
+        if (navigator.share) {
+            await navigator.share({ title: 'StudentPreneur Thought', text: shareText, url: shareUrl });
+        } else {
+            navigator.clipboard.writeText(`${shareText}\n\n${shareUrl}`);
+            toast.success("Link copied!");
+        }
+
+        // Visual increment EVERY time
+        await updateDoc(doc(db, "posts", targetId), { shares: increment(1) });
+
+        // Anti-Cheat: Only award impact once per user per post
+        if (!post.sharedBy?.includes(user.uid)) {
+            await updateDoc(doc(db, "posts", targetId), { 
+                sharedBy: arrayUnion(user.uid)
+            });
+            await updateDoc(doc(db, "users", user.uid), { 
+                engagementCountWeekly: increment(1),
+                sharesGiven: increment(1)
+            });
         }
     } catch (e) { console.error(e); }
   };
@@ -283,62 +473,107 @@ function ThoughtsPost({ post, user, onOpenComments, onUserClick }: { post: Post,
   };
 
   return (
-    <Card id={`post-${post.id}`} ref={cardRef} className="bg-zinc-950 border-white/5 overflow-hidden border-l-4 border-l-pink-600/30">
-      <div className="p-4 space-y-4 text-white">
-        <div className="flex items-start justify-between">
-          <div className="flex gap-3">
-            <div className="w-10 h-10 rounded-full bg-zinc-800 shrink-0 overflow-hidden border border-white/5 cursor-pointer" onClick={() => onUserClick(post.userId)}>
-              {post.userAvatar?.length === 1 ? <div className="w-full h-full flex items-center justify-center font-bold text-white text-xs">{post.userAvatar}</div> : <img src={post.userAvatar} className="w-full h-full object-cover" />}
-            </div>
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-1.5 cursor-pointer group/name" onClick={() => onUserClick(post.userId)}>
-                <p className="text-white font-black text-sm group-hover/name:text-pink-500 transition-colors">
-                    @{post.userNickname || post.userName?.replace(/\s+/g, '').toLowerCase()}
-                </p>
-                <VerifiedBadge user={post} size={12} />
-              </div>
-              <p className="text-[10px] text-gray-500 font-bold uppercase tracking-tighter">{getTime()}</p>
-            </div>
+    <div className="space-y-2">
+      {post.isEcho && (
+          <div className="flex items-center gap-2 ml-4 mb-1">
+              <Repeat className="w-3 h-3 text-pink-500" />
+              <span className="text-[10px] font-black uppercase text-gray-500 tracking-widest">
+                  @{post.echoedByNickname} Echoed
+              </span>
           </div>
-          {isOwner && (
-              <button onClick={async () => { if(confirm("Delete?")) await deleteDoc(doc(db, "posts", post.id)); }} className="text-gray-700 hover:text-red-500 transition-colors"><Trash2 className="w-3.5 h-3.5" /></button>
-          )}
+      )}
+      <Card id={`post-${post.id}`} ref={cardRef} className="bg-zinc-950 border-white/5 overflow-hidden border-l-4 border-l-pink-600/30">
+        <div className="p-4 space-y-4 text-white">
+            <div className="flex items-start justify-between">
+            <div className="flex gap-3">
+                <div className="w-10 h-10 rounded-full bg-zinc-800 shrink-0 overflow-hidden border border-white/5 cursor-pointer" onClick={() => onUserClick(post.userId)}>
+                {post.userAvatar?.length === 1 ? <div className="w-full h-full flex items-center justify-center font-bold text-white text-xs">{post.userAvatar}</div> : <img src={post.userAvatar} className="w-full h-full object-cover" />}
+                </div>
+                <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 cursor-pointer group/name" onClick={() => onUserClick(post.userId)}>
+                    <p className="text-white font-black text-sm group-hover/name:text-pink-500 transition-colors">
+                        @{post.userNickname || post.userName?.replace(/\s+/g, '').toLowerCase()}
+                    </p>
+                    <VerifiedBadge user={post} size={12} />
+                </div>
+                <p className="text-[10px] text-gray-500 font-bold uppercase tracking-tighter text-left">{getTime()}</p>
+                </div>
+            </div>
+            
+            <div className="flex items-center gap-1">
+                {isOwner && !post.isEcho ? (
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-500 hover:text-white rounded-full">
+                                <MoreHorizontal className="w-5 h-5" />
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="bg-zinc-900 border-white/10 text-white w-40">
+                            <DropdownMenuItem onClick={handleShare} className="focus:bg-white/5 cursor-pointer gap-2 text-xs font-bold uppercase">
+                                <Share2 className="w-4 h-4 text-blue-400" />
+                                Share Thought ({formatCount(post.shares || 0)})
+                            </DropdownMenuItem>
+                            <DropdownMenuItem 
+                                onClick={async () => { if(confirm("Delete?")) await deleteDoc(doc(db, "posts", post.id)); }}
+                                className="focus:bg-red-500/10 text-red-500 cursor-pointer gap-2 text-xs font-bold uppercase"
+                            >
+                                <Trash2 className="w-4 h-4" />
+                                Delete
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                ) : (
+                    <Button 
+                        variant="ghost" 
+                        size="sm" 
+                        onClick={handleShare} 
+                        className="h-8 gap-1.5 text-gray-500 hover:text-white hover:bg-white/5 rounded-full px-2"
+                    >
+                        <Share2 className="w-4 h-4" />
+                        <span className="text-[10px] font-black">{formatCount(post.shares || 0)}</span>
+                    </Button>
+                )}
+            </div>
+            </div>
+            
+            <MentionText 
+                text={post.content} 
+                onUserClick={onUserClick}
+                className="text-gray-300 text-sm leading-relaxed whitespace-pre-wrap block text-left"
+            />
+
+            <PostGifts gifts={post.receivedGifts} />
+
+            <div className="flex items-center justify-between pt-2 border-t border-white/5">
+            <div className="flex items-center gap-6">
+                <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); handleLike(); }} className={cn("flex items-center gap-1.5 transition-all text-xs font-black", isLiked ? "text-pink-500" : "text-gray-500 hover:text-white")}>
+                <Heart className={cn("w-4 h-4", isLiked && "fill-current")} /> {formatCount(post.likedBy?.length || 0)}
+                </button>
+                <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); onOpenComments(post.id); }} className="flex items-center gap-1.5 text-gray-500 hover:text-blue-400 transition-colors text-xs font-black">
+                <MessageCircle className="w-4 h-4" /> {formatCount(post.comments || 0)}
+                </button>
+                <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); handleEcho(); }} className={cn("flex items-center gap-1.5 transition-all text-xs font-black", hasEchoed ? "text-pink-500" : "text-gray-500 hover:text-white")}>
+                    <Repeat className="w-4 h-4" /> {formatCount(post.echoesCount || 0)}
+                </button>
+                <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); setIsGiftOpen(true); }} className="flex items-center gap-1.5 text-pink-500/60 hover:text-pink-500 transition-colors text-xs font-black">
+                <Gift className="w-4 h-4" /> Gift
+                </button>
+            </div>
+            <div className="flex items-center gap-1 text-gray-800 text-[10px] font-black uppercase"><Eye className="w-3 h-3" /> {formatCount(post.viewedBy?.length || 0)}</div>
+            </div>
         </div>
-        
-        <MentionText 
-            text={post.content} 
-            onUserClick={onUserClick}
-            className="text-gray-300 text-sm leading-relaxed whitespace-pre-wrap block"
-        />
 
-        <PostGifts gifts={post.receivedGifts} />
-
-        <div className="flex items-center justify-between pt-2">
-          <div className="flex items-center gap-6">
-            <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); handleLike(); }} className={cn("flex items-center gap-1.5 transition-all text-xs font-black", isLiked ? "text-pink-500" : "text-gray-500 hover:text-white")}>
-              <Heart className={cn("w-4 h-4", isLiked && "fill-current")} /> {formatCount(post.likedBy?.length || 0)}
-            </button>
-            <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); onOpenComments(post.id); }} className="flex items-center gap-1.5 text-gray-500 hover:text-blue-400 transition-colors text-xs font-black">
-              <MessageCircle className="w-4 h-4" /> {formatCount(post.comments || 0)}
-            </button>
-            <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); setIsGiftOpen(true); }} className="flex items-center gap-1.5 text-pink-500/60 hover:text-pink-500 transition-colors text-xs font-black">
-              <Gift className="w-4 h-4" /> Gift
-            </button>
-          </div>
-          <div className="flex items-center gap-1 text-gray-800 text-[10px] font-black uppercase"><Eye className="w-3 h-3" /> {formatCount(post.viewedBy?.length || 0)}</div>
-        </div>
-      </div>
-
-      <Drawer open={isGiftOpen} onOpenChange={setIsGiftOpen}>
-        <DrawerContent className="bg-transparent border-none">
-            <DrawerHeader className="sr-only">
-                <DrawerTitle>Send a Gift</DrawerTitle>
-                <DrawerDescription>Support this builder with SP Tokens</DrawerDescription>
-            </DrawerHeader>
-            <GiftPanel postId={post.id} recipientId={post.userId} currentUser={user} onClose={() => setIsGiftOpen(false)} />
-        </DrawerContent>
-      </Drawer>
-    </Card>
+        <Drawer open={isGiftOpen} onOpenChange={setIsGiftOpen}>
+            <DrawerContent className="bg-transparent border-none">
+                <DrawerHeader className="sr-only">
+                    <DrawerTitle>Send a Gift</DrawerTitle>
+                    <DrawerDescription>Support this builder with SP Tokens</DrawerDescription>
+                </DrawerHeader>
+                <GiftPanel postId={post.originalPostId || post.id} recipientId={post.userId} currentUser={user} onClose={() => setIsGiftOpen(false)} />
+            </DrawerContent>
+        </Drawer>
+      </Card>
+    </div>
   );
 }
 
@@ -402,7 +637,7 @@ function PostCreator({ user, onPostCreated }: { user: any, onPostCreated: () => 
                 userNickname: user.nickname || user.name.replace(/\s+/g, '').toLowerCase(),
                 userAvatar: user.profileUrl || user.name?.[0]?.toUpperCase() || 'U',
                 content, isVerified: user.isVerified || false, verificationType: user.verificationType || null,
-                role: user.role || 'student', likedBy: [], viewedBy: [], comments: 0, timestamp: new Date().toISOString()
+                role: user.role || 'student', likedBy: [], sharedBy: [], viewedBy: [], comments: 0, echoesCount: 0, timestamp: new Date().toISOString()
             });
 
             await handleMentionNotification(content, postRef.id);
@@ -416,15 +651,24 @@ function PostCreator({ user, onPostCreated }: { user: any, onPostCreated: () => 
     return (
         <div className="space-y-4 relative">
             <UserMentionSelector searchQuery={mentionSearch} onSelect={handleMentionSelect} />
-            <Textarea 
-                value={content} 
-                onChange={handleInputChange} 
-                placeholder="What's on your mind?" 
-                className="bg-black border border-white/10 min-h-[100px] rounded-2xl resize-none font-medium placeholder:text-gray-700 text-white caret-white focus:border-pink-500/50" 
-            />
-            <Button onClick={handleCreate} disabled={loading || !content.trim()} className="bg-pink-600 hover:bg-pink-500 font-black uppercase tracking-widest w-full h-11 rounded-xl text-white">
-                {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <><Send className="w-4 h-4 mr-2" /> Share Thought</>}
-            </Button>
+            <div className="flex gap-3">
+                <div className="w-10 h-10 rounded-full bg-zinc-800 shrink-0 overflow-hidden border border-white/5">
+                    {user.profileUrl ? <img src={user.profileUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center font-bold text-white text-xs">{user.name[0]}</div>}
+                </div>
+                <div className="flex-1 space-y-4">
+                    <Textarea 
+                        value={content} 
+                        onChange={handleInputChange} 
+                        placeholder="What's on your mind?" 
+                        className="bg-transparent border-none min-h-[80px] p-0 rounded-none resize-none font-medium placeholder:text-gray-700 text-white caret-pink-500 focus-visible:ring-0 text-lg" 
+                    />
+                    <div className="flex justify-end border-t border-white/5 pt-4">
+                        <Button onClick={handleCreate} disabled={loading || !content.trim()} className="bg-pink-600 hover:bg-pink-500 font-black uppercase tracking-widest px-8 h-10 rounded-full text-white">
+                            {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Post'}
+                        </Button>
+                    </div>
+                </div>
+            </div>
         </div>
     );
 }
@@ -508,7 +752,7 @@ function MediaCreator({ user, onPostCreated, onClose }: { user: any, onPostCreat
                 userAvatar: user.profileUrl || user.name?.[0]?.toUpperCase() || 'U',
                 content, mediaUrl: data.secure_url, mediaType: resourceType, isVerified: user.isVerified || false, 
                 verificationType: user.verificationType || null, role: user.role || 'student', likedBy: [], 
-                viewedBy: [], comments: 0, timestamp: new Date().toISOString()
+                sharedBy: [], viewedBy: [], comments: 0, echoesCount: 0, timestamp: new Date().toISOString()
             });
 
             await handleMentionNotification(content, postRef.id);
@@ -572,10 +816,11 @@ export default function SocialFeed({ user, onUserClick, onTabChange, highlightPo
   const [localHighlightCommentId, setLocalHighlightCommentId] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [mutuals, setMutuals] = useState<string[]>([]);
-  const [isFabVisible, setIsFabVisible] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
   
   const creatorRef = useRef<HTMLDivElement>(null);
   const thoughtsScrollRef = useRef<HTMLDivElement>(null);
+  const mediaScrollRef = useRef<HTMLDivElement>(null);
   const lastScrollY = useRef(0);
 
   // Handle deep linking highlights
@@ -608,13 +853,46 @@ export default function SocialFeed({ user, onUserClick, onTabChange, highlightPo
   };
 
   useEffect(() => {
-    const q = query(collection(db, "posts"), orderBy("timestamp", "desc"));
-    const unsub = onSnapshot(q, (snap) => {
-      setPosts(snap.docs.map(d => ({ id: d.id, ...d.data() } as Post)));
-      setLoading(false);
-    }, (error) => {
-      console.error("Posts Fetch Error:", error);
-      setLoading(false);
+    // Listen to real-time posts and echos
+    const qPosts = query(collection(db, "posts"), orderBy("timestamp", "desc"));
+    const qEchoes = query(collection(db, "echoes"), orderBy("timestamp", "desc"), limit(50));
+
+    let allOriginalPosts: Post[] = [];
+    let allEchoEntries: any[] = [];
+
+    const combineAndSet = () => {
+        const echoesAsPosts: Post[] = allEchoEntries.map(echo => {
+            const original = allOriginalPosts.find(p => p.id === echo.originalPostId);
+            if (!original) return null;
+            return {
+                ...original,
+                id: `${echo.id}_echo`,
+                originalPostId: echo.originalPostId,
+                isEcho: true,
+                echoedBy: echo.userId,
+                echoedByNickname: echo.userNickname,
+                timestamp: echo.timestamp
+            };
+        }).filter(Boolean) as Post[];
+
+        const combined = [...allOriginalPosts, ...echoesAsPosts].sort((a, b) => {
+            const timeA = a.timestamp?.toDate?.() || new Date(a.timestamp);
+            const timeB = b.timestamp?.toDate?.() || new Date(b.timestamp);
+            return timeB - timeA;
+        });
+
+        setPosts(combined);
+        setLoading(false);
+    };
+
+    const unsubPosts = onSnapshot(qPosts, (snap) => {
+      allOriginalPosts = snap.docs.map(d => ({ id: d.id, ...d.data() } as Post));
+      combineAndSet();
+    });
+
+    const unsubEchoes = onSnapshot(qEchoes, (snap) => {
+      allEchoEntries = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      combineAndSet();
     });
 
     const fetchMutuals = async () => {
@@ -628,39 +906,41 @@ export default function SocialFeed({ user, onUserClick, onTabChange, highlightPo
     };
     fetchMutuals();
 
-    return () => unsub();
+    return () => { unsubPosts(); unsubEchoes(); };
   }, [user.uid]);
 
-  // Unified Scroll/FAB visibility logic
+  // Scroll visibility logic for "Back to Top"
   useEffect(() => {
-    if (activeSubFeed !== 'thoughts') {
-        setIsFabVisible(false);
-        return;
-    }
-
     const handleScroll = () => {
-        if (thoughtsScrollRef.current) {
-            const currentScrollY = thoughtsScrollRef.current.scrollTop;
-            if (currentScrollY < 100) {
-                setIsFabVisible(false);
-            } else if (currentScrollY < lastScrollY.current) {
-                setIsFabVisible(true);
-            } else if (currentScrollY > lastScrollY.current && currentScrollY > 200) {
-                setIsFabVisible(false);
+        const ref = activeSubFeed === 'thoughts' ? thoughtsScrollRef : mediaScrollRef;
+        if (ref.current) {
+            const currentScrollY = ref.current.scrollTop;
+            if (currentScrollY > 500) {
+                setShowScrollTop(true);
+            } else {
+                setShowScrollTop(false);
             }
             lastScrollY.current = currentScrollY;
         }
     };
 
-    const currentScroll = thoughtsScrollRef.current;
-    if (currentScroll) {
-        currentScroll.addEventListener('scroll', handleScroll, { passive: true });
+    const currentRef = activeSubFeed === 'thoughts' ? thoughtsScrollRef.current : mediaScrollRef.current;
+    if (currentRef) {
+        currentRef.addEventListener('scroll', handleScroll, { passive: true });
         handleScroll();
     }
     return () => {
-        if (currentScroll) currentScroll.removeEventListener('scroll', handleScroll);
+        if (currentRef) currentRef.removeEventListener('scroll', handleScroll);
     };
   }, [activeSubFeed, loading]);
+
+  const scrollToTop = () => {
+      const ref = activeSubFeed === 'thoughts' ? thoughtsScrollRef : mediaScrollRef;
+      if (ref.current) {
+          ref.current.scrollTo({ top: 0, behavior: 'smooth' });
+          toast.success("Feed refreshed!", { duration: 800 });
+      }
+  };
 
   const mediaPosts = posts.filter(p => !!p.mediaUrl);
   const friendsPosts = mediaPosts.filter(p => mutuals.includes(p.userId) || p.userId === user.uid);
@@ -695,11 +975,11 @@ export default function SocialFeed({ user, onUserClick, onTabChange, highlightPo
                     className="absolute inset-0 overflow-y-auto p-4 space-y-6 pb-40 no-scrollbar pt-20"
                 >
                     <div ref={creatorRef}>
-                        <Card className="bg-zinc-950 border border-white/10 p-4 rounded-3xl mb-8 shadow-xl">
+                        <Card className="bg-zinc-950 border border-white/10 p-6 rounded-3xl mb-8 shadow-xl">
                             <PostCreator user={user} onPostCreated={() => {}} />
                         </Card>
                     </div>
-                    <div className="max-w-2xl mx-auto space-y-6 relative">
+                    <div className="max-w-2xl mx-auto space-y-8 relative">
                         {thoughtPosts.length === 0 ? (
                             <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-12 opacity-50 space-y-4 mt-12 text-white">
                                 <TrendingUp className="w-16 h-16" />
@@ -713,8 +993,9 @@ export default function SocialFeed({ user, onUserClick, onTabChange, highlightPo
             ) : activeSubFeed === 'friends' ? (
                 <motion.div 
                     key="friends" 
+                    ref={mediaScrollRef}
                     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} 
-                    className="absolute inset-0 bg-black flex flex-col no-scrollbar"
+                    className="absolute inset-0 bg-black flex flex-col no-scrollbar overflow-y-scroll snap-y snap-mandatory"
                 >
                     {friendsPosts.length === 0 ? (
                         <div className="flex-1 flex flex-col items-center justify-center text-center p-12 opacity-50 space-y-4 mt-12 text-white">
@@ -722,16 +1003,15 @@ export default function SocialFeed({ user, onUserClick, onTabChange, highlightPo
                             <p className="text-xs font-black uppercase tracking-widest">Follow more users to see their posts</p>
                         </div>
                     ) : (
-                        <div className="flex-1 overflow-y-scroll snap-y snap-mandatory no-scrollbar bg-black">
-                            {friendsPosts.map(p => <MediaPost key={p.id} post={p} user={user} onOpenComments={openComments} onUserClick={onUserClick} />)}
-                        </div>
+                        friendsPosts.map(p => <MediaPost key={p.id} post={p} user={user} onOpenComments={openComments} onUserClick={onUserClick} />)
                     )}
                 </motion.div>
             ) : (
                 <motion.div 
                     key="foryou" 
+                    ref={mediaScrollRef}
                     initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} 
-                    className="absolute inset-0 bg-black flex flex-col no-scrollbar"
+                    className="absolute inset-0 bg-black flex flex-col no-scrollbar overflow-y-scroll snap-y snap-mandatory"
                 >
                     {mediaPosts.length === 0 ? (
                         <div className="flex-1 flex flex-col items-center justify-center text-center p-12 opacity-50 space-y-4 mt-12 text-white">
@@ -739,26 +1019,24 @@ export default function SocialFeed({ user, onUserClick, onTabChange, highlightPo
                             <p className="text-xs font-black uppercase tracking-widest">No media posts yet</p>
                         </div>
                     ) : (
-                        <div className="flex-1 overflow-y-scroll snap-y snap-mandatory no-scrollbar bg-black">
-                            {mediaPosts.map(p => <MediaPost key={p.id} post={p} user={user} onOpenComments={openComments} onUserClick={onUserClick} />)}
-                        </div>
+                        mediaPosts.map(p => <MediaPost key={p.id} post={p} user={user} onOpenComments={openComments} onUserClick={onUserClick} />)
                     )}
                 </motion.div>
             )}
         </AnimatePresence>
       </div>
 
-      {/* Floating Action Button - Only for Thoughts Feed */}
       <AnimatePresence>
-        {isFabVisible && activeSubFeed === 'thoughts' && (
+        {showScrollTop && (
             <motion.button
                 initial={{ scale: 0, opacity: 0, y: 50 }}
                 animate={{ scale: 1, opacity: 1, y: 0 }}
                 exit={{ scale: 0, opacity: 0, y: 50 }}
-                onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); setIsCreateOpen(true); }}
-                className="fixed bottom-24 right-6 w-14 h-14 bg-pink-600 rounded-full shadow-2xl shadow-pink-600/40 flex items-center justify-center text-white z-[60] hover:bg-pink-500 transition-colors active:scale-90"
+                onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); scrollToTop(); }}
+                className="fixed bottom-24 left-1/2 -translate-x-1/2 bg-pink-600 hover:bg-pink-500 text-white px-4 py-2 rounded-full shadow-2xl flex items-center gap-2 z-[60] active:scale-95 transition-all border border-white/20"
             >
-                <Plus className="w-7 h-7" />
+                <ChevronUp className="w-5 h-5" />
+                <span className="text-[10px] font-black uppercase tracking-widest">New Posts</span>
             </motion.button>
         )}
       </AnimatePresence>

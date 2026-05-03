@@ -271,7 +271,8 @@ export default function AdminDashboard({ user, onTabChange, onUserClick }: Admin
                 votes: Number(editingUser.votes) || 0,
                 powerLikesCount: Number(editingUser.powerLikesCount) || 0,
                 profileViews: Number(editingUser.profileViews) || 0,
-                totalLikes: Number(editingUser.totalLikes) || 0
+                totalLikes: Number(editingUser.totalLikes) || 0,
+                impactAdjustment: Number(editingUser.impactAdjustment) || 0
             };
             batch.update(doc(db, "users", editingUser.id), userUpdate);
             if (editingUserBank) {
@@ -573,13 +574,14 @@ export default function AdminDashboard({ user, onTabChange, onUserClick }: Admin
                                                     <p className="text-lg font-black text-pink-500">
                                                         {(() => {
                                                             let score = 0;
-                                                            const socialImpact = ((u.likesGiven || 0) * 1) + ((u.commentsGiven || 0) * 2) + ((u.sharesGiven || 0) * 5);
+                                                            const socialImpact = ((u.likesGiven || 0) * 1) + ((u.commentsGiven || 0) * 2) + ((u.sharesGiven || 0) * 5) + (u.echoesGiven || 0);
                                                             const tokenImpact = (((u.spentTokens || 0) + (u.receivedTokens || 0)) / 10);
+                                                            const adjustment = (u.impactAdjustment || 0);
                                                             
                                                             if (u.role === 'contestant') {
-                                                                score = ((u.votes || 0) * 10) + ((u.profileViews || 0) * 2) + tokenImpact + socialImpact;
+                                                                score = ((u.votes || 0) * 10) + ((u.profileViews || 0) * 2) + tokenImpact + socialImpact + adjustment;
                                                             } else {
-                                                                score = ((u.votesCast || 0) * 5) + tokenImpact + socialImpact;
+                                                                score = ((u.votesCast || 0) * 5) + tokenImpact + socialImpact + adjustment;
                                                             }
                                                             return Math.floor(u.isVerified ? score * 1.2 : score);
                                                         })()}
@@ -1567,6 +1569,28 @@ export default function AdminDashboard({ user, onTabChange, onUserClick }: Admin
                             <div className="space-y-2">
                                 <Label className="text-[10px] text-gray-500 uppercase font-black ml-2 text-center block">Total Likes Received</Label>
                                 <Input type="number" value={editingUser?.totalLikes ?? ''} onChange={e => setEditingUser({...editingUser, totalLikes: e.target.value === '' ? '' : Number(e.target.value)})} className="bg-black/60 h-14 text-2xl text-orange-400 border-white/10 font-black rounded-2xl text-center shadow-inner" />
+                            </div>
+                            <div className="space-y-2 p-4 bg-purple-600/5 border border-purple-500/10 rounded-2xl">
+                                <div className="flex justify-between items-center mb-2 px-1">
+                                    <Label className="text-[10px] text-purple-400 uppercase font-black tracking-widest">Current Impact</Label>
+                                    <span className="text-xl font-black text-white">
+                                        {editingUser && (() => {
+                                            let score = 0;
+                                            const socialImpact = ((editingUser.likesGiven || 0) * 1) + ((editingUser.commentsGiven || 0) * 2) + ((editingUser.sharesGiven || 0) * 5) + (editingUser.echoesGiven || 0);
+                                            const tokenImpact = (((editingUser.spentTokens || 0) + (editingUser.receivedTokens || 0)) / 10);
+                                            const adjustment = (editingUser.impactAdjustment || 0);
+                                            
+                                            if (editingUser.role === 'contestant') {
+                                                score = ((editingUser.votes || 0) * 10) + ((editingUser.profileViews || 0) * 2) + tokenImpact + socialImpact + adjustment;
+                                            } else {
+                                                score = ((editingUser.votesCast || 0) * 5) + tokenImpact + socialImpact + adjustment;
+                                            }
+                                            return Math.floor(editingUser.isVerified ? score * 1.2 : score);
+                                        })()} pts
+                                    </span>
+                                </div>
+                                <Label className="text-[10px] text-gray-500 uppercase font-black ml-2 text-center block mb-1">Impact Adjustment</Label>
+                                <Input type="number" value={editingUser?.impactAdjustment ?? ''} onChange={e => setEditingUser({...editingUser, impactAdjustment: e.target.value === '' ? '' : Number(e.target.value)})} className="bg-black/60 h-14 text-2xl text-purple-400 border-white/10 font-black rounded-2xl text-center shadow-inner" />
                             </div>
                             <div className="space-y-2 text-center">
                                 <Label className="text-[10px] text-gray-500 uppercase font-black tracking-widest block">Naira Balance</Label>

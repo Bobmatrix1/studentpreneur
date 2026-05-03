@@ -217,7 +217,9 @@ export default function RegisterStudentPage() {
             const finalCheck = await getDoc(userRef);
             if (finalCheck.exists()) {
                 toast.success("Welcome to StudentPreneur! +100 SP Welcome Bonus Added.");
-                navigate('/app/feed');
+                const target = localStorage.getItem('redirectAfterLogin') || '/app/feed';
+                localStorage.removeItem('redirectAfterLogin');
+                navigate(target);
             } else {
                 throw new Error("Profile creation delay. Please refresh in a moment.");
             }

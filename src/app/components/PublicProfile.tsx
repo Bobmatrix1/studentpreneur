@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { doc, getDoc, collection, query, where, orderBy, onSnapshot, deleteDoc, arrayUnion, arrayRemove, updateDoc, setDoc, serverTimestamp, increment, addDoc, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, collection, query, where, orderBy, onSnapshot, deleteDoc, arrayUnion, arrayRemove, updateDoc, setDoc, serverTimestamp, increment, addDoc, writeBatch, runTransaction } from 'firebase/firestore';
 import { db } from '../../utils/firebase';
 import { Card, CardContent } from './ui/card';
 import { Button } from './ui/button';
@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { 
     ArrowLeft, MoreHorizontal, Trash2, Heart, MessageCircle, Share2, 
     Eye, User, Trophy, TrendingUp, Zap, Calendar, Pin, PinOff, 
-    MessageSquare, Star, UserMinus, UserCheck, Gift 
+    MessageSquare, Star, UserMinus, UserCheck, Gift, Repeat 
 } from 'lucide-react';
 import { 
     DropdownMenu,
@@ -37,6 +37,7 @@ interface PublicProfileProps {
 export default function PublicProfile({ userId, currentUser, onClose, onUserClick, onMessage, onOpenComments }: PublicProfileProps) {
   const [profile, setProfile] = useState<any>(null);
   const [posts, setPosts] = useState<any[]>([]);
+  const [echoedPosts, setEchoedPosts] = useState<any[]>([]);
   const [likedPosts, setLikedPosts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('thoughts');
@@ -66,7 +67,37 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
       setPosts(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
 
-    // 3. Fetch Liked Posts
+    // 3. Fetch Echoed Posts
+    const qEchoes = query(
+        collection(db, "echoes"),
+        where("userId", "==", userId),
+        orderBy("timestamp", "desc")
+    );
+    
+    let allEchoEntries: any[] = [];
+    const unsubEchoes = onSnapshot(qEchoes, async (snap) => {
+        allEchoEntries = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        
+        // Fetch full post objects for echos
+        const postsRef = collection(db, "posts");
+        const fullEchoPosts = await Promise.all(allEchoEntries.map(async (echo) => {
+            const pDoc = await getDoc(doc(postsRef, echo.originalPostId));
+            if (pDoc.exists()) {
+                return {
+                    ...pDoc.data(),
+                    id: `${echo.id}_echo`,
+                    originalPostId: echo.originalPostId,
+                    isEcho: true,
+                    echoedByNickname: echo.userNickname,
+                    timestamp: echo.timestamp
+                };
+            }
+            return null;
+        }));
+        setEchoedPosts(fullEchoPosts.filter(Boolean));
+    });
+
+    // 4. Fetch Liked Posts
     const qLiked = query(
       collection(db, "posts"),
       where("likedBy", "array-contains", userId),
@@ -76,12 +107,12 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
       setLikedPosts(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
 
-    // 4. Check If I follow them
+    // 5. Check If I follow them
     const unsubFollow = onSnapshot(doc(db, "follows", `${currentUser.uid}_${userId}`), (doc) => {
         setIsFollowing(doc.exists());
     });
 
-    // 5. Check If they follow me
+    // 6. Check If they follow me
     const unsubFollowsMe = onSnapshot(doc(db, "follows", `${userId}_${currentUser.uid}`), (doc) => {
         setFollowsMe(doc.exists());
     });
@@ -89,6 +120,7 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
     return () => {
       unsubProfile();
       unsubPosts();
+      unsubEchoes();
       unsubLiked();
       unsubFollow();
       unsubFollowsMe();
@@ -291,7 +323,7 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full mt-4">
           <TabsList className="w-full bg-transparent border-b border-white/5 rounded-none p-0 h-14">
-            {['thoughts', 'media', 'likes'].map((t) => (
+            {['thoughts', 'media', 'echoes', 'likes'].map((t) => (
                 <TabsTrigger 
                     key={t} value={t} 
                     className="flex-1 h-full data-[state=active]:bg-transparent data-[state=active]:text-white relative rounded-none font-black text-[10px] uppercase tracking-widest text-gray-400 transition-all"
@@ -324,6 +356,15 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
                         onOpenComments={setActiveCommentPost} profile={profile}
                         isPinned={profile.pinnedMedia?.includes(p.id)}
                         onPin={isOwner ? () => handlePinPost(p.id, profile.pinnedMedia?.includes(p.id)) : undefined}
+                    />
+                ))
+            )}
+            {activeTab === 'echoes' && (
+                echoedPosts.length === 0 ? <EmptyState icon={<Repeat className="w-12 h-12" />} text="NO ECHOS YET" /> :
+                echoedPosts.map(p => (
+                    <ProfilePost 
+                        key={p.id} post={p} currentUser={currentUser} 
+                        onOpenComments={setActiveCommentPost} profile={profile}
                     />
                 ))
             )}
@@ -387,6 +428,12 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
     const isLiked = post.likedBy?.includes(currentUser.uid);
     const isOwner = currentUser.uid === post.userId;
     const [isGiftOpen, setIsGiftOpen] = useState(false);
+    const [hasEchoed, setHasEchoed] = useState(false);
+
+    useEffect(() => {
+        const unsub = onSnapshot(doc(db, "echoes", `${currentUser.uid}_${post.originalPostId || post.id}`), (doc) => setHasEchoed(doc.exists()));
+        return () => unsub();
+    }, [post.id, currentUser.uid, post.originalPostId]);
 
     const getTime = () => {
         if (!post.timestamp) return 'just now';
@@ -401,7 +448,7 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
     };
 
     const handleLike = async () => {
-        const postRef = doc(db, "posts", post.id);
+        const postRef = doc(db, "posts", post.originalPostId || post.id);
         const authorRef = doc(db, "users", post.userId);
         const userRef = doc(db, "users", currentUser.uid);
         if (isLiked) {
@@ -419,27 +466,98 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
         }
     };
 
+    const handleEcho = async () => {
+        const targetId = post.originalPostId || post.id;
+        if (currentUser.uid === post.userId) return;
+        
+        const echoId = `${currentUser.uid}_${targetId}`;
+        const echoRef = doc(db, "echoes", echoId);
+        const postRef = doc(db, "posts", targetId);
+        const userRef = doc(db, "users", currentUser.uid);
+
+        try {
+            await runTransaction(db, async (transaction) => {
+                const echoSnap = await transaction.get(echoRef);
+                if (echoSnap.exists()) {
+                    transaction.delete(echoRef);
+                    transaction.update(postRef, { echoesCount: increment(-1) });
+                } else {
+                    transaction.set(echoRef, {
+                        userId: currentUser.uid,
+                        userName: currentUser.name,
+                        userNickname: currentUser.nickname || currentUser.name.replace(/\s+/g, '').toLowerCase(),
+                        originalPostId: targetId,
+                        timestamp: serverTimestamp()
+                    });
+                    transaction.update(postRef, { echoesCount: increment(1) });
+                    transaction.update(userRef, { 
+                        engagementCountWeekly: increment(1),
+                        echoesGiven: increment(1)
+                    });
+                    
+                    // Notify author
+                    const notifRef = doc(collection(db, "notifications"));
+                    transaction.set(notifRef, {
+                        userId: post.userId,
+                        type: 'echo',
+                        title: 'Echoed your post! 🔁',
+                        message: `${currentUser.name} echoed your post.`,
+                        postId: targetId,
+                        timestamp: new Date().toISOString(),
+                        read: false
+                    });
+                }
+            });
+            toast.success(hasEchoed ? "Echo removed" : "Post Echoed!");
+        } catch (e) { toast.error("Echo failed"); }
+    };
+
     const handleShare = async () => {
-        const shareUrl = `${window.location.origin}/app/feed?post=${post.id}`;
-        if (navigator.share) {
-            await navigator.share({ title: 'StudentPreneur Post', url: shareUrl });
-            await updateDoc(doc(db, "users", currentUser.uid), { 
-                engagementCountWeekly: increment(1),
-                sharesGiven: increment(1)
-            });
-        } else {
-            navigator.clipboard.writeText(shareUrl);
-            toast.success("Link copied!");
-            await updateDoc(doc(db, "users", currentUser.uid), { 
-                engagementCountWeekly: increment(1),
-                sharesGiven: increment(1)
-            });
+        const targetId = post.originalPostId || post.id;
+        const shareUrl = `${window.location.origin}/app/feed?post=${targetId}`;
+        const shareText = `Check out this post by @${post.userNickname || post.userName?.replace(/\s+/g, '').toLowerCase()} on StudentPreneur:\n\n"${post.content.substring(0, 100)}${post.content.length > 100 ? '...' : ''}"\n\nJoin the ecosystem to view!`;
+        
+        try {
+            if (navigator.share) {
+                await navigator.share({ title: 'StudentPreneur Post', text: shareText, url: shareUrl });
+            } else {
+                navigator.clipboard.writeText(`${shareText}\n\n${shareUrl}`);
+                toast.success("Link copied!");
+            }
+
+            // Update stats
+            const postRef = doc(db, "posts", targetId);
+            const userRef = doc(db, "users", currentUser.uid);
+            
+            // Visual increment EVERY time
+            await updateDoc(postRef, { shares: increment(1) });
+
+            // Anti-Cheat: Only award impact once per user per post
+            if (!post.sharedBy?.includes(currentUser.uid)) {
+                await updateDoc(postRef, { 
+                    sharedBy: arrayUnion(currentUser.uid)
+                });
+                await updateDoc(userRef, { 
+                    engagementCountWeekly: increment(1),
+                    sharesGiven: increment(1)
+                });
+            }
+        } catch (e) {
+            console.error("Share error:", e);
         }
     };
 
     return (
         <Card className="bg-zinc-900/50 border-white/5 overflow-hidden shadow-xl group text-white">
-            {isPinned && (
+            {post.isEcho && (
+                <div className="bg-pink-600/5 px-4 py-2 border-b border-pink-500/10 flex items-center gap-2">
+                    <Repeat className="w-3.5 h-3.5 text-pink-500" />
+                    <span className="text-[10px] font-black uppercase text-gray-400 tracking-widest">
+                        @{post.echoedByNickname} Echoed
+                    </span>
+                </div>
+            )}
+            {isPinned && !post.isEcho && (
                 <div className="bg-pink-600/10 px-4 py-1.5 flex items-center justify-between border-b border-pink-500/10">
                     <div className="flex items-center gap-2">
                         <Pin className="w-3 h-3 text-pink-500 fill-current" />
@@ -464,38 +582,46 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
                         </div>
                     </div>
                     
-                    {isOwner ? (
-                        <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                                <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-500 hover:text-white hover:bg-white/5 rounded-full">
-                                    <MoreHorizontal className="w-5 h-5" />
-                                </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="bg-zinc-900 border-white/10 text-white w-40">
-                                {onPin && (
-                                    <DropdownMenuItem onClick={onPin} className="focus:bg-white/5 cursor-pointer gap-2 text-xs font-bold uppercase">
-                                        {isPinned ? <PinOff className="w-4 h-4 text-gray-400" /> : <Pin className="w-4 h-4 text-pink-500" />}
-                                        {isPinned ? 'Unpin' : 'Pin to Top'}
+                    <div className="flex items-center gap-1">
+                        {isOwner && !post.isEcho ? (
+                            <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                    <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-500 hover:text-white hover:bg-white/5 rounded-full">
+                                        <MoreHorizontal className="w-5 h-5" />
+                                    </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" className="bg-zinc-900 border-white/10 text-white w-40">
+                                    {onPin && (
+                                        <DropdownMenuItem onClick={onPin} className="focus:bg-white/5 cursor-pointer gap-2 text-xs font-bold uppercase">
+                                            {isPinned ? <PinOff className="w-4 h-4 text-gray-400" /> : <Pin className="w-4 h-4 text-pink-500" />}
+                                            {isPinned ? 'Unpin' : 'Pin to Top'}
+                                        </DropdownMenuItem>
+                                    )}
+                                    <DropdownMenuItem onClick={handleShare} className="focus:bg-white/5 cursor-pointer gap-2 text-xs font-bold uppercase">
+                                        <Share2 className="w-4 h-4 text-blue-400" />
+                                        Share Post ({formatCount(post.shares || 0)})
                                     </DropdownMenuItem>
-                                )}
-                                <DropdownMenuItem onClick={handleShare} className="focus:bg-white/5 cursor-pointer gap-2 text-xs font-bold uppercase">
-                                    <Share2 className="w-4 h-4 text-blue-400" />
-                                    Share Post
-                                </DropdownMenuItem>
-                                <DropdownMenuItem 
-                                    onClick={async () => { if(confirm("Delete?")) await deleteDoc(doc(db, "posts", post.id)); }}
-                                    className="focus:bg-red-500/10 text-red-500 cursor-pointer gap-2 text-xs font-bold uppercase"
-                                >
-                                    <Trash2 className="w-4 h-4" />
-                                    Delete
-                                </DropdownMenuItem>
-                            </DropdownMenuContent>
-                        </DropdownMenu>
-                    ) : (
-                        <Button variant="ghost" size="icon" onClick={handleShare} className="h-8 w-8 text-gray-500 hover:text-white rounded-full">
-                            <Share2 className="w-4 h-4" />
-                        </Button>
-                    )}
+                                    <DropdownMenuItem 
+                                        onClick={async () => { if(confirm("Delete?")) await deleteDoc(doc(db, "posts", post.id)); }}
+                                        className="focus:bg-red-500/10 text-red-500 cursor-pointer gap-2 text-xs font-bold uppercase"
+                                    >
+                                        <Trash2 className="w-4 h-4" />
+                                        Delete
+                                    </DropdownMenuItem>
+                                </DropdownMenuContent>
+                            </DropdownMenu>
+                        ) : (
+                            <Button 
+                                variant="ghost" 
+                                size="sm" 
+                                onClick={handleShare} 
+                                className="h-8 gap-1.5 text-gray-500 hover:text-white hover:bg-white/5 rounded-full px-2"
+                            >
+                                <Share2 className="w-4 h-4" />
+                                <span className="text-[10px] font-black">{formatCount(post.shares || 0)}</span>
+                            </Button>
+                        )}
+                    </div>
                 </div>
 
                 <p className="text-gray-200 text-sm leading-relaxed whitespace-pre-wrap text-left">{post.content}</p>
@@ -518,11 +644,18 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
                             <span className="text-[10px] font-black">{formatCount(post.likedBy?.length || 0)}</span>
                         </button>
                         <button 
-                            onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); onOpenComments(post.id); }} 
+                            onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); onOpenComments(post.originalPostId || post.id); }} 
                             className="flex items-center gap-1.5 text-gray-500 hover:text-blue-400 transition-colors"
                         >
                             <MessageCircle className="w-4 h-4" />
                             <span className="text-[10px] font-black">{formatCount(post.comments || 0)}</span>
+                        </button>
+                        <button 
+                            onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); handleEcho(); }} 
+                            className={cn("flex items-center gap-1.5 transition-all text-gray-500 hover:text-white", hasEchoed && "text-pink-500")}
+                        >
+                            <Repeat className="w-4 h-4" />
+                            <span className="text-[10px] font-black">{formatCount(post.echoesCount || 0)}</span>
                         </button>
                         {!isOwner && (
                             <button 
@@ -547,7 +680,7 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
                         <DrawerTitle>Send a Gift</DrawerTitle>
                         <DrawerDescription>Support this builder with SP Tokens</DrawerDescription>
                     </DrawerHeader>
-                    <GiftPanel postId={post.id} recipientId={post.userId} currentUser={currentUser} onClose={() => setIsGiftOpen(false)} />
+                    <GiftPanel postId={post.originalPostId || post.id} recipientId={post.userId} currentUser={currentUser} onClose={() => setIsGiftOpen(false)} />
                 </DrawerContent>
             </Drawer>
         </Card>

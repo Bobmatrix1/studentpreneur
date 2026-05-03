@@ -24,11 +24,17 @@ function ProtectedRoute({ user, children }: { user: any; children: React.ReactNo
 
   if (!user) {
     // Save the attempted path for post-login redirect
-    localStorage.setItem('redirectAfterLogin', location.pathname);
+    localStorage.setItem('redirectAfterLogin', location.pathname + location.search);
     return <Navigate to="/login" replace />;
   }
 
   return <>{children}</>;
+}
+
+function LoginRedirect() {
+    const target = localStorage.getItem('redirectAfterLogin') || "/app/feed";
+    localStorage.removeItem('redirectAfterLogin');
+    return <Navigate to={target} replace />;
 }
 
 // Component to ensure pages start at the top on navigation
@@ -175,8 +181,8 @@ export default function App() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/partner" element={<PartnerPage />} />
         <Route path="/competitions" element={<CompetitionsPage />} />
-        <Route path="/register" element={user ? <Navigate to="/app/feed" /> : <RegisterStudentPage />} />
-        <Route path="/login" element={user ? <Navigate to="/app/feed" /> : <AuthPage />} />
+        <Route path="/register" element={user ? <LoginRedirect /> : <RegisterStudentPage />} />
+        <Route path="/login" element={user ? <LoginRedirect /> : <AuthPage />} />
         
         {/* Protected App Routes */}
         <Route path="/app/*" element={

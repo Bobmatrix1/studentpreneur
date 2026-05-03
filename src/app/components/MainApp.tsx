@@ -42,6 +42,7 @@ interface MainAppProps {
 export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
   const location = useLocation();
   const [activeTab, setActiveTab] = useState(initialTab || 'feed');
+  const [previousTab, setPreviousTab] = useState<string>('feed');
   const [viewingProfileId, setViewingProfileId] = useState<string | null>(null);
   const [preSelectedChatUserId, setPreSelectedChatUserId] = useState<string | null>(null);
   const [preSelectedNotificationId, setPreSelectedNotificationId] = useState<string | null>(null);
@@ -52,6 +53,13 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
   const [unreadCount, setUnreadCount] = useState(0);
   const [siteContent, setSiteContent] = useState<any>({});
   const [creatorWheels, setCreatorWheels] = useState<any[]>([]);
+
+  const handleTabChange = (newTab: string) => {
+    if (newTab !== activeTab) {
+        setPreviousTab(activeTab);
+        setActiveTab(newTab);
+    }
+  };
 
   useEffect(() => {
     if (initialTab) {
@@ -151,7 +159,7 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
          <SidebarContent 
             user={user}
             activeTab={activeTab}
-            onTabChange={setActiveTab}
+            onTabChange={handleTabChange}
             isAdmin={user.role === 'admin'}
             onSignOut={onSignOut}
             socials={siteContent}
@@ -175,7 +183,7 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                    <SidebarContent 
                       user={user}
                       activeTab={activeTab}
-                      onTabChange={setActiveTab}
+                      onTabChange={handleTabChange}
                       isAdmin={user.role === 'admin'}
                       onSignOut={onSignOut}
                       onCloseMobile={() => setMobileMenuOpen(false)}
@@ -203,7 +211,7 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                   </span>
                 )}
               </button>
-              <div className="flex items-center gap-2 cursor-pointer group" onClick={() => setActiveTab('profile')}>
+              <div className="flex items-center gap-2 cursor-pointer group" onClick={() => handleTabChange('profile')}>
                 <div className="w-8 h-8 rounded-full border border-white/20 overflow-hidden bg-gradient-to-r from-pink-500 to-orange-500 flex items-center justify-center transition-transform group-hover:scale-105 group-active:scale-95">
                   {user.profileUrl ? (
                       <img src={user.profileUrl} className="w-full h-full object-cover" />
@@ -223,13 +231,13 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                  <NotificationsPanel 
                     user={user} 
                     onClose={() => setShowNotifications(false)} 
-                    onTabChange={setActiveTab} 
+                    onTabChange={handleTabChange} 
                     onSelectNotification={setPreSelectedNotificationId}
                  />
                </>
             )}
             
-            <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full flex-1 flex flex-col min-h-0">
+            <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full flex-1 flex flex-col min-h-0">
                <TabsContent value="landing" className="flex-1 overflow-auto m-0 outline-none">
                   <div className="min-h-full flex flex-col">
                      <div className="flex-1"><LandingPage isTab={true} /></div>
@@ -245,7 +253,7 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                     onViewPost={(postId, commentId) => {
                         setHighlightPostId(postId);
                         setHighlightCommentId(commentId || null);
-                        setActiveTab('feed');
+                        handleTabChange('feed');
                     }}
                   />
                </TabsContent>
@@ -262,7 +270,7 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                      <SocialFeed 
                         user={user} 
                         onUserClick={setViewingProfileId} 
-                        onTabChange={setActiveTab}
+                        onTabChange={handleTabChange}
                         highlightPostId={highlightPostId}
                         highlightCommentId={highlightCommentId}
                         onClearHighlight={() => {
@@ -295,7 +303,7 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                         ) : creatorWheels.length > 0 ? (
                             <CreatorWheelDashboard user={user} wheels={creatorWheels} />
                         ) : (
-                            <SpinToWin user={user} onTabChange={setActiveTab} />
+                            <SpinToWin user={user} onTabChange={handleTabChange} />
                         )}
                      </div>
                      <Footer socials={siteContent} />
@@ -313,7 +321,13 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
 
                <TabsContent value="profile" className="flex-1 overflow-auto m-0 outline-none">
                   <div className="min-h-full flex flex-col">
-                     <div className="flex-1"><UserProfilePage user={user} onUserClick={setViewingProfileId} /></div>
+                     <div className="flex-1">
+                        <UserProfilePage 
+                            user={user} 
+                            onUserClick={setViewingProfileId} 
+                            onBack={() => setActiveTab(previousTab)}
+                        />
+                     </div>
                      <Footer socials={siteContent} />
                   </div>
                </TabsContent>
@@ -343,7 +357,7 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
                   <TabsContent value="admin" className="flex-1 overflow-auto m-0 outline-none">
                      <AdminDashboard 
                        user={user} 
-                       onTabChange={setActiveTab} 
+                       onTabChange={handleTabChange} 
                        onUserClick={(uid) => setViewingProfileId(uid)}
                      />
                   </TabsContent>
