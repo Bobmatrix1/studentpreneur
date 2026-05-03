@@ -15,7 +15,7 @@ interface LeaderboardProps {
 }
 
 export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
-  const [view, setView] = useState<'contestants' | 'supporters' | 'referrers' | 'engaged' | 'gifters'>('contestants');
+  const [view, setView] = useState<'contestants' | 'supporters' | 'referrers' | 'engaged' | 'gifters' | 'institutions'>('contestants');
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [displayLimit, setDisplayLimit] = useState(23); // Top 3 + 20 others
@@ -38,10 +38,33 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
     if (v === 'referrers') return 'Referrals';
     if (v === 'engaged') return 'Interactions';
     if (v === 'gifters') return 'Gifts Sent';
+    if (v === 'institutions') return 'Activity Score';
     return 'Impact Points';
   };
 
   const rankedData = useMemo(() => {
+    if (view === 'institutions') {
+      const schoolStats: Record<string, any> = {};
+      users.forEach(u => {
+        if (!u.institution) return;
+        const school = u.institution.trim();
+        if (!schoolStats[school]) {
+          schoolStats[school] = { 
+            id: school, 
+            name: school, 
+            isInstitution: true,
+            impactScore: 0, 
+            userCount: 0 
+          };
+        }
+        // Score: Engagements (1pt) + Referrals (10pts) + Gifts (5pts)
+        const activity = (u.engagementCountWeekly || 0) + (u.referralCountWeekly || 0) * 10 + (u.giftsSentWeekly || 0) * 5;
+        schoolStats[school].impactScore += activity;
+        schoolStats[school].userCount += 1;
+      });
+      return Object.values(schoolStats).sort((a, b) => b.impactScore - a.impactScore);
+    }
+
     const processed = users.map(u => {
       let score = 0;
       if (view === 'referrers') {
@@ -51,9 +74,13 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
       } else if (view === 'gifters') {
           score = u.giftsSentWeekly || 0;
       } else if (u.role === 'contestant') {
-        score = ((u.votes || 0) * 10) + ((u.profileViews || 0) * 2);
+        const socialImpact = ((u.likesGiven || 0) * 1) + ((u.commentsGiven || 0) * 2) + ((u.sharesGiven || 0) * 5);
+        const tokenImpact = (((u.spentTokens || 0) + (u.receivedTokens || 0)) / 10);
+        score = ((u.votes || 0) * 10) + ((u.profileViews || 0) * 2) + tokenImpact + socialImpact;
       } else {
-        score = ((u.votesCast || 0) * 5) + ((u.spTokens || 0) / 10);
+        const socialImpact = ((u.likesGiven || 0) * 1) + ((u.commentsGiven || 0) * 2) + ((u.sharesGiven || 0) * 5);
+        const tokenImpact = (((u.spentTokens || 0) + (u.receivedTokens || 0)) / 10);
+        score = ((u.votesCast || 0) * 5) + tokenImpact + socialImpact;
       }
 
       // Apply verification boost (only for impact score)
@@ -68,13 +95,13 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
     if (view === 'contestants') {
         filtered = processed.filter(u => u.role === 'contestant');
     } else if (view === 'supporters') {
-        filtered = processed.filter(u => u.role !== 'contestant' && u.role !== 'admin');
+        filtered = processed.filter(u => u.role !== 'contestant' && u.impactScore > 0);
     } else if (view === 'referrers') {
         filtered = processed.filter(u => (u.referralCountWeekly || 0) > 0);
     } else if (view === 'engaged') {
-        filtered = processed.filter(u => (u.engagementCountWeekly || 0) > 0);
+        filtered = processed.filter(u => u.impactScore > 0);
     } else if (view === 'gifters') {
-        filtered = processed.filter(u => (u.giftsSentWeekly || 0) > 0);
+        filtered = processed.filter(u => u.impactScore > 0);
     }
 
     return filtered.sort((a, b) => b.impactScore - a.impactScore);
@@ -117,6 +144,7 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
               <TabsList className="inline-flex w-max bg-zinc-900 h-10 sm:h-12 p-1 border border-white/5 rounded-xl gap-1">
                 <TabsTrigger value="contestants" className="data-[state=active]:bg-pink-600 data-[state=active]:text-white font-black uppercase text-[8px] sm:text-[10px] px-4 rounded-lg">Contestants</TabsTrigger>
                 <TabsTrigger value="supporters" className="data-[state=active]:bg-pink-600 data-[state=active]:text-white font-black uppercase text-[8px] sm:text-[10px] px-4 rounded-lg">Supporters</TabsTrigger>
+                <TabsTrigger value="institutions" className="data-[state=active]:bg-purple-600 data-[state=active]:text-white font-black uppercase text-[8px] sm:text-[10px] px-4 rounded-lg">Institutions</TabsTrigger>
                 <TabsTrigger value="referrers" className="data-[state=active]:bg-orange-600 data-[state=active]:text-white font-black uppercase text-[8px] sm:text-[10px] px-4 rounded-lg">Referrals</TabsTrigger>
                 <TabsTrigger value="gifters" className="data-[state=active]:bg-emerald-600 data-[state=active]:text-white font-black uppercase text-[8px] sm:text-[10px] px-4 rounded-lg">Gifters</TabsTrigger>
                 <TabsTrigger value="engaged" className="data-[state=active]:bg-blue-600 data-[state=active]:text-white font-black uppercase text-[8px] sm:text-[10px] px-4 rounded-lg">Engaged</TabsTrigger>
@@ -139,7 +167,16 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
         {view === 'supporters' && (
             <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="p-3 rounded-xl border mb-6 text-center bg-blue-500/10 border-blue-500/20">
                 <p className="text-blue-500 text-[9px] font-black uppercase tracking-widest leading-relaxed">
-                    ✨ 0 Impact Points? Start voting! Every vote cast and every token you hold boosts your rank to win the 100 SP token.
+                    ✨ SUPPORT BUILDERS TO GROW! <br/>
+                    Vote (+5 pts) • Move Tokens (+1 pt per 10 SP) • Like (+1 pt) • Comment (+2 pts) • Share (+5 pts)
+                </p>
+            </motion.div>
+        )}
+
+        {view === 'institutions' && (
+            <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="p-3 rounded-xl border mb-6 text-center bg-purple-500/10 border-purple-500/20">
+                <p className="text-purple-500 text-[9px] font-black uppercase tracking-widest leading-relaxed">
+                    🏫 Which school builds the best? This ranks the most active institutions based on user engagement, referrals, and gifts this week.
                 </p>
             </motion.div>
         )}
@@ -163,7 +200,8 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
         {view === 'engaged' && (
             <motion.div initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} className="p-3 rounded-xl border mb-6 text-center bg-blue-500/10 border-blue-500/20">
                 <p className="text-blue-500 text-[9px] font-black uppercase tracking-widest leading-relaxed">
-                    👑 Support the community! Every Like, Comment, and Share you give on others' posts earns you points. The Top 3 most active supporters win 100 SP tokens weekly .
+                    👑 BECOME A COMMUNITY LEADER! <br/>
+                    Like (+1 pt) • Comment (+2 pts) • Share (+5 pts) • Gift (+1 pt per 10 SP)
                 </p>
             </motion.div>
         )}
@@ -178,16 +216,16 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.2 }}
                 className="flex flex-col items-center flex-1 max-w-[100px] sm:max-w-[120px] cursor-pointer"
-                onClick={() => onUserClick(top3[1].id)}
+                onClick={() => !top3[1].isInstitution && onUserClick(top3[1].id)}
               >
                 <div className="relative mb-2">
-                  <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full border-4 border-zinc-400 overflow-hidden bg-zinc-800">
-                    {top3[1].profileUrl ? <img src={top3[1].profileUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xl">🥈</div>}
+                  <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full border-4 border-zinc-400 overflow-hidden bg-zinc-800 flex items-center justify-center">
+                    {top3[1].isInstitution ? <Lucide.Building2 className="w-8 h-8 text-zinc-400" /> : (top3[1].profileUrl ? <img src={top3[1].profileUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xl">🥈</div>)}
                   </div>
                   <div className="absolute -bottom-2 -right-1 bg-zinc-400 text-black font-black text-[10px] px-2 py-0.5 rounded-full">#2</div>
                 </div>
                 <div className="text-center w-full">
-                    <p className="text-white font-bold text-[10px] sm:text-xs truncate mb-1">{top3[1].nickname || top3[1].name}</p>
+                    <p className="text-white font-bold text-[10px] sm:text-xs truncate mb-1">{top3[1].isInstitution ? top3[1].name : (top3[1].nickname || top3[1].name)}</p>
                     <p className="text-zinc-400 font-black text-[9px]">{top3[1].impactScore} {getMetricLabel(view).toUpperCase()}</p>
                 </div>
                 <div className="w-full h-20 sm:h-24 bg-gradient-to-t from-zinc-800 to-zinc-600 rounded-t-xl mt-2 flex items-center justify-center shadow-[0_0_20px_rgba(113,113,122,0.2)]">
@@ -202,7 +240,7 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 className="flex flex-col items-center flex-1 max-w-[120px] sm:max-w-[140px] z-10 cursor-pointer"
-                onClick={() => onUserClick(top3[0].id)}
+                onClick={() => !top3[0].isInstitution && onUserClick(top3[0].id)}
               >
                 <motion.div 
                     animate={{ rotate: [0, -5, 5, 0] }}
@@ -210,15 +248,15 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
                     className="relative mb-3"
                 >
                   <Crown className="absolute -top-6 sm:-top-8 left-1/2 -translate-x-1/2 w-8 h-8 sm:w-10 sm:h-10 text-yellow-500 drop-shadow-[0_0_10px_rgba(234,179,8,0.5)]" />
-                  <div className="w-18 h-18 sm:w-24 sm:h-24 rounded-full border-4 border-yellow-500 overflow-hidden bg-zinc-800 shadow-[0_0_30px_rgba(234,179,8,0.3)]">
-                    {top3[0].profileUrl ? <img src={top3[0].profileUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-2xl sm:text-3xl">🥇</div>}
+                  <div className="w-18 h-18 sm:w-24 sm:h-24 rounded-full border-4 border-yellow-500 overflow-hidden bg-zinc-800 shadow-[0_0_30px_rgba(234,179,8,0.3)] flex items-center justify-center">
+                    {top3[0].isInstitution ? <Lucide.Building2 className="w-10 h-10 text-yellow-500" /> : (top3[0].profileUrl ? <img src={top3[0].profileUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-2xl sm:text-3xl">🥇</div>)}
                   </div>
                   <div className="absolute -bottom-2 -right-1 bg-yellow-500 text-black font-black text-xs px-3 py-0.5 rounded-full shadow-lg">#1</div>
                 </motion.div>
                 <div className="text-center w-full">
                     <div className="flex items-center justify-center gap-1 mb-1">
-                        <p className="text-white font-black text-xs sm:text-sm truncate">{top3[0].nickname || top3[0].name}</p>
-                        <VerifiedBadge user={top3[0]} size={14} />
+                        <p className="text-white font-black text-xs sm:text-sm truncate">{top3[0].isInstitution ? top3[0].name : (top3[0].nickname || top3[0].name)}</p>
+                        {!top3[0].isInstitution && <VerifiedBadge user={top3[0]} size={14} />}
                     </div>
                     <p className="text-yellow-500 font-black text-[10px] sm:text-xs">{top3[0].impactScore} {getMetricLabel(view).toUpperCase()}</p>
                 </div>
@@ -235,16 +273,16 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.3 }}
                 className="flex flex-col items-center flex-1 max-w-[100px] sm:max-w-[120px] cursor-pointer"
-                onClick={() => onUserClick(top3[2].id)}
+                onClick={() => !top3[2].isInstitution && onUserClick(top3[2].id)}
               >
                 <div className="relative mb-2">
-                  <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full border-4 border-orange-700/50 overflow-hidden bg-zinc-800">
-                    {top3[2].profileUrl ? <img src={top3[2].profileUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xl">🥉</div>}
+                  <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full border-4 border-orange-700/50 overflow-hidden bg-zinc-800 flex items-center justify-center">
+                    {top3[2].isInstitution ? <Lucide.Building2 className="w-8 h-8 text-orange-700" /> : (top3[2].profileUrl ? <img src={top3[2].profileUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-xl">🥉</div>)}
                   </div>
                   <div className="absolute -bottom-2 -right-1 bg-orange-700 text-white font-black text-[10px] px-2 py-0.5 rounded-full">#3</div>
                 </div>
                 <div className="text-center w-full">
-                    <p className="text-white font-bold text-[10px] sm:text-xs truncate mb-1">{top3[2].nickname || top3[2].name}</p>
+                    <p className="text-white font-bold text-[10px] sm:text-xs truncate mb-1">{top3[2].isInstitution ? top3[2].name : (top3[2].nickname || top3[2].name)}</p>
                     <p className="text-orange-700 font-black text-[9px]">{top3[2].impactScore} {getMetricLabel(view).toUpperCase()}</p>
                 </div>
                 <div className="w-full h-16 sm:h-20 bg-gradient-to-t from-orange-950 to-orange-800 rounded-t-xl mt-2 flex items-center justify-center shadow-[0_0_20px_rgba(194,65,12,0.2)]">
@@ -268,7 +306,7 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
               initial={{ opacity: 0, x: -10 }}
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: i * 0.05 }}
-              onClick={() => onUserClick(u.id)}
+              onClick={() => !u.isInstitution && onUserClick(u.id)}
               className={cn(
                 "flex items-center justify-between p-4 rounded-2xl border transition-all cursor-pointer",
                 u.id === user.uid ? "bg-pink-600/10 border-pink-500/50 shadow-[0_0_20px_rgba(219,39,119,0.1)]" : "bg-white/5 border-white/5 hover:bg-white/10"
@@ -276,21 +314,23 @@ export default function Leaderboard({ user, onUserClick }: LeaderboardProps) {
             >
               <div className="flex items-center gap-4">
                 <span className="text-xs font-black text-gray-600 w-5">#{i + 4}</span>
-                <div className="w-10 h-10 rounded-full bg-zinc-800 overflow-hidden border border-white/10">
-                  {u.profileUrl ? <img src={u.profileUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-sm">👤</div>}
+                <div className="w-10 h-10 rounded-full bg-zinc-800 overflow-hidden border border-white/10 flex items-center justify-center">
+                  {u.isInstitution ? <Lucide.Building2 className="w-5 h-5 text-gray-400" /> : (u.profileUrl ? <img src={u.profileUrl} className="w-full h-full object-cover" /> : <div className="w-full h-full flex items-center justify-center text-sm">👤</div>)}
                 </div>
                 <div>
                   <div className="flex items-center gap-1.5">
-                    <p className="text-white font-bold text-sm">{u.nickname || u.name}</p>
-                    <VerifiedBadge user={u} size={12} />
+                    <p className="text-white font-bold text-sm">{u.isInstitution ? u.name : (u.nickname || u.name)}</p>
+                    {!u.isInstitution && <VerifiedBadge user={u} size={12} />}
                   </div>
-                  <p className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">{u.role === 'contestant' ? (u.businessType || 'Contestant') : (u.institution || 'Supporter')}</p>
+                  <p className="text-[10px] text-gray-500 font-bold uppercase tracking-widest">
+                    {u.isInstitution ? `${u.userCount} Active Builders` : (u.role === 'contestant' ? (u.businessType || 'Contestant') : (u.institution || 'Supporter'))}
+                  </p>
                 </div>
               </div>
               <div className="text-right">
                 <p className={cn("font-black text-sm", u.id === user.uid ? "text-pink-500" : "text-white")}>{u.impactScore}</p>
-                <div className="flex items-center gap-1 text-[9px] text-gray-600 font-bold uppercase">
-                    {view === 'referrers' ? <UserPlus className="w-2 h-2" /> : view === 'engaged' ? <MessageSquare className="w-2 h-2" /> : view === 'gifters' ? <Gift className="w-2 h-2" /> : <Zap className="w-2 h-2" />} 
+                <div className="flex items-center gap-1 text-[9px] text-gray-600 font-bold uppercase justify-end">
+                    {view === 'referrers' ? <UserPlus className="w-2 h-2" /> : view === 'engaged' ? <MessageSquare className="w-2 h-2" /> : view === 'gifters' ? <Gift className="w-2 h-2" /> : view === 'institutions' ? <TrendingUp className="w-2 h-2" /> : <Zap className="w-2 h-2" />} 
                     {getMetricLabel(view)}
                 </div>
               </div>

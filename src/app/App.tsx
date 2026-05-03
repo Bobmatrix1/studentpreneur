@@ -77,26 +77,14 @@ export default function App() {
             const userData = docSnap.data();
             
             if (!userData.role && localStorage.getItem('contestantRef')) {
-               await setDoc(userDocRef, { role: 'voter' }, { merge: true });
+               await updateDoc(userDocRef, { role: 'voter' });
             } else {
                setUser({ ...userData, uid: authUser.uid, email: authUser.email || userData.email });
             }
           } else {
-            // Self-healing: Create profile if authenticated but missing doc
-            console.log("Profile missing, creating self-healing profile...");
-            const newProfile = {
-                uid: authUser.uid,
-                name: authUser.displayName || 'User',
-                email: authUser.email,
-                role: 'student',
-                isVerified: false,
-                spTokens: 0,
-                createdAt: new Date().toISOString(),
-                isOnline: true,
-                lastSeen: new Date().toISOString()
-            };
-            await setDoc(userDocRef, newProfile);
-            setUser(newProfile);
+            // Profile missing - don't auto-create with setDoc here, it overwrites.
+            // Just set a local state so UI can show onboarding if needed.
+            setUser({ uid: authUser.uid, email: authUser.email, role: null });
           }
           setLoading(false);
         }, (error) => {

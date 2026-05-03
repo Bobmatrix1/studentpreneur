@@ -341,10 +341,13 @@ export default function MainApp({ user, onSignOut, initialTab }: MainAppProps) {
 
                {user.role === 'admin' && (
                   <TabsContent value="admin" className="flex-1 overflow-auto m-0 outline-none">
-                     <AdminDashboard user={user} />
+                     <AdminDashboard 
+                       user={user} 
+                       onTabChange={setActiveTab} 
+                       onUserClick={(uid) => setViewingProfileId(uid)}
+                     />
                   </TabsContent>
-               )}
-            </Tabs>
+               )}            </Tabs>
          </div>
       </div>
 

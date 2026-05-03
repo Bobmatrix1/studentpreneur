@@ -1,11 +1,25 @@
 import { Link } from 'react-router-dom';
 import { Button } from './ui/button';
-import { Menu, X, ArrowRight, CheckCircle2, Users, Rocket, Building2, Trophy, BookOpen, Facebook, Twitter, Instagram, Linkedin, Mail, Phone, MapPin, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { Menu, X, ArrowRight, CheckCircle2, Users, Rocket, Building2, Trophy, BookOpen, Facebook, Twitter, Instagram, Linkedin, Mail, Phone, MapPin, ShieldCheck, Loader2 } from 'lucide-react';
+import { useState, useEffect } from 'react';
 import Footer from './Footer';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { db } from '../../utils/firebase';
 
 export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [content, setContent] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const unsub = onSnapshot(doc(db, "site_content", "main"), (doc) => {
+        if (doc.exists()) {
+            setContent(doc.data());
+        }
+        setLoading(false);
+    });
+    return () => unsub();
+  }, []);
 
   const scrollToSection = (id: string) => {
     const element = document.getElementById(id);
@@ -13,6 +27,24 @@ export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
       element.scrollIntoView({ behavior: 'smooth' });
     }
     setIsMenuOpen(false);
+  };
+
+  if (loading) return <div className="min-h-screen bg-black flex items-center justify-center"><Loader2 className="w-10 h-10 animate-spin text-pink-500" /></div>;
+
+  // Fallback defaults if content doesn't exist
+  const c = content || {
+    heroBadgeText: "Empowering the next generation of African entrepreneurs",
+    heroTitle_Part1: "Ignite Your",
+    heroTitle_Part2: "Startup Journey",
+    heroSubtitle: "The ultimate platform for student entrepreneurs to build, compete, and scale their ventures. Get resources, find partners, and win big.",
+    aboutTitle: "Our Vision & Mission",
+    aboutDesc: "At StudentPreneur, we envision a future where every student with a dream has the tools, network, and capital to transform it into a thriving business.",
+    mission1Title: "Empowerment",
+    mission1Desc: "Providing resources and training for sustainable growth.",
+    mission2Title: "Competition",
+    mission2Desc: "Sparking innovation through high-stakes pitching contests.",
+    growthTitle: "Growth & Outlook",
+    growthDesc: "We are expanding across 50+ institutions this year, connecting thousands of students with global investors and corporate partners. Our goal is to launch 1,000+ student-led startups by 2027."
   };
 
   return (
@@ -82,13 +114,13 @@ export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
             <div className="w-5 h-5 bg-zinc-900 border border-white/10 rounded-sm flex items-center justify-center overflow-hidden p-0.5">
               <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
             </div>
-            <span>Empowering the next generation of African entrepreneurs</span>
+            <span>{c.heroBadgeText}</span>
           </div>
           <h1 className="text-5xl md:text-7xl font-black mb-6 leading-tight">
-            Ignite Your <span className="bg-gradient-to-r from-pink-500 via-orange-500 to-yellow-500 bg-clip-text text-transparent">Startup Journey</span>
+            {c.heroTitle_Part1} <span className="bg-gradient-to-r from-pink-500 via-orange-500 to-yellow-500 bg-clip-text text-transparent">{c.heroTitle_Part2}</span>
           </h1>
           <p className="text-xl text-gray-400 max-w-3xl mx-auto mb-12">
-            The ultimate platform for student entrepreneurs to build, compete, and scale their ventures. Get resources, find partners, and win big.
+            {c.heroSubtitle}
           </p>
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
             <Link to="/register" className="w-full sm:w-auto">
@@ -110,9 +142,9 @@ export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
         <div className="max-w-7xl mx-auto px-4">
           <div className="grid md:grid-cols-2 gap-16 items-center">
             <div>
-              <h2 className="text-4xl font-bold mb-6">Our Vision & Mission</h2>
+              <h2 className="text-4xl font-bold mb-6">{c.aboutTitle}</h2>
               <p className="text-gray-400 text-lg mb-6">
-                At StudentPreneur, we envision a future where every student with a dream has the tools, network, and capital to transform it into a thriving business.
+                {c.aboutDesc}
               </p>
               <div className="space-y-4">
                 <div className="flex gap-4">
@@ -120,8 +152,8 @@ export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
                     <CheckCircle2 className="w-6 h-6" />
                   </div>
                   <div>
-                    <h3 className="font-bold text-xl mb-1">Empowerment</h3>
-                    <p className="text-gray-400">Providing resources and training for sustainable growth.</p>
+                    <h3 className="font-bold text-xl mb-1">{c.mission1Title}</h3>
+                    <p className="text-gray-400">{c.mission1Desc}</p>
                   </div>
                 </div>
                 <div className="flex gap-4">
@@ -129,16 +161,16 @@ export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
                     <Trophy className="w-6 h-6" />
                   </div>
                   <div>
-                    <h3 className="font-bold text-xl mb-1">Competition</h3>
-                    <p className="text-gray-400">Sparking innovation through high-stakes pitching contests.</p>
+                    <h3 className="font-bold text-xl mb-1">{c.mission2Title}</h3>
+                    <p className="text-gray-400">{c.mission2Desc}</p>
                   </div>
                 </div>
               </div>
             </div>
             <div className="bg-gradient-to-br from-pink-900/40 to-orange-900/40 p-8 rounded-3xl border border-white/10">
-              <h3 className="text-2xl font-bold mb-4">Growth & Outlook</h3>
+              <h3 className="text-2xl font-bold mb-4">{c.growthTitle}</h3>
               <p className="text-gray-300 leading-relaxed">
-                We are expanding across 50+ institutions this year, connecting thousands of students with global investors and corporate partners. Our goal is to launch 1,000+ student-led startups by 2027.
+                {c.growthDesc}
               </p>
             </div>
           </div>
@@ -236,47 +268,7 @@ export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
         </div>
       </section>
 
-      {/* Reusing the Footer component but adding custom landing content if needed */}
-      <footer className="bg-zinc-950 pt-20 pb-10 px-4 border-t border-white/5">
-        <div className="max-w-7xl mx-auto grid md:grid-cols-4 gap-12 mb-16">
-          <div className="col-span-1 md:col-span-2">
-            <div className="flex items-center gap-2 mb-6">
-              <div className="w-8 h-8 bg-zinc-900 border border-white/10 rounded-lg flex items-center justify-center p-1 overflow-hidden">
-                <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
-              </div>
-              <span className="text-2xl font-black">StudentPreneur</span>
-            </div>
-            <p className="text-gray-400 max-w-sm mb-8">
-              The #1 platform for African student entrepreneurship. Bridging the gap between the classroom and the boardroom.
-            </p>
-            <div className="flex gap-4">
-              <a href="#" className="p-3 rounded-full bg-white/5 hover:bg-pink-600 transition-colors"><Twitter className="w-5 h-5" /></a>
-              <a href="#" className="p-3 rounded-full bg-white/5 hover:bg-pink-600 transition-colors"><Facebook className="w-5 h-5" /></a>
-              <a href="#" className="p-3 rounded-full bg-white/5 hover:bg-pink-600 transition-colors"><Instagram className="w-5 h-5" /></a>
-              <a href="#" className="p-3 rounded-full bg-white/5 hover:bg-pink-600 transition-colors"><Linkedin className="w-5 h-5" /></a>
-            </div>
-          </div>
-          <div>
-            <h4 className="font-bold mb-6">Legal</h4>
-            <ul className="space-y-4 text-gray-400">
-              <li><Link to="/tos" className="hover:text-white transition-colors">Terms of Service</Link></li>
-              <li><Link to="/privacy" className="hover:text-white transition-colors">Privacy Policy</Link></li>
-              <li><Link to="/conduct" className="hover:text-white transition-colors">Code of Conduct</Link></li>
-            </ul>
-          </div>
-          <div>
-            <h4 className="font-bold mb-6">Contact Us</h4>
-            <ul className="space-y-4 text-gray-400">
-              <li className="flex items-center gap-3"><Mail className="w-4 h-4" /> info@studentpreneur.com</li>
-              <li className="flex items-center gap-3"><Phone className="w-4 h-4" /> +234 800 123 4567</li>
-              <li className="flex items-center gap-3"><MapPin className="w-4 h-4" /> Lagos, Nigeria</li>
-            </ul>
-          </div>
-        </div>
-        <div className="max-w-7xl mx-auto pt-8 border-t border-white/5 text-center text-gray-500 text-sm">
-          &copy; {new Date().getFullYear()} StudentPreneur. All rights reserved.
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

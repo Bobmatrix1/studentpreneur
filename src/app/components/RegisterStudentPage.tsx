@@ -273,8 +273,8 @@ export default function RegisterStudentPage() {
                     <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-600 via-pink-600 to-purple-600 rounded-t-[2.5rem]" />
                     
                     <CardHeader className="text-center space-y-2 pt-8">
-                        <div className="mx-auto w-16 h-16 rounded-2xl bg-pink-600/10 flex items-center justify-center mb-2">
-                            <Sparkles className="w-8 h-8 text-pink-500 animate-pulse" />
+                        <div className="mx-auto w-16 h-16 bg-zinc-900 border border-white/10 rounded-2xl flex items-center justify-center shadow-2xl p-2.5 mb-2 overflow-hidden">
+                            <img src="/logo.svg" alt="S" className="w-full h-full object-contain" />
                         </div>
                         <CardTitle className="text-3xl font-black italic uppercase tracking-tight text-white">
                             Join <span className="bg-gradient-to-r from-pink-500 to-orange-500 bg-clip-text text-transparent">StudentPreneur</span>

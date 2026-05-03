@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { 
     ArrowLeft, MoreHorizontal, Trash2, Heart, MessageCircle, Share2, 
     Eye, User, Trophy, TrendingUp, Zap, Calendar, Pin, PinOff, 
-    MessageSquare, Star, UserMinus, UserCheck 
+    MessageSquare, Star, UserMinus, UserCheck, Gift 
 } from 'lucide-react';
 import { 
     DropdownMenu,
@@ -17,10 +17,13 @@ import {
 } from "./ui/dropdown-menu";
 import { motion, AnimatePresence } from 'motion/react';
 import { toast } from 'sonner';
+import { formatDistanceToNow } from 'date-fns';
 import VerifiedBadge from './VerifiedBadge';
 import { cn, formatCount } from './ui/utils';
 import PostComments from './PostComments';
-import { Drawer, DrawerContent, DrawerTitle, DrawerDescription } from './ui/drawer';
+import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerDescription } from './ui/drawer';
+import GiftPanel from './GiftPanel';
+import { GIFTS } from '../../utils/gifts';
 
 interface PublicProfileProps {
   userId: string;
@@ -38,10 +41,11 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('thoughts');
   const [isFollowing, setIsFollowing] = useState(false);
-  const [isMutual, setIsMutual] = useState(false);
+  const [followsMe, setFollowsMe] = useState(false);
   const [activeCommentPost, setActiveCommentPost] = useState<string | null>(null);
 
   const isOwner = currentUser?.uid === userId;
+  const isMutual = isFollowing && followsMe;
 
   useEffect(() => {
     // 1. Fetch User Profile
@@ -72,14 +76,14 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
       setLikedPosts(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
 
-    // 4. Check Follow Status
+    // 4. Check If I follow them
     const unsubFollow = onSnapshot(doc(db, "follows", `${currentUser.uid}_${userId}`), (doc) => {
         setIsFollowing(doc.exists());
     });
 
-    // 5. Check Mutual Status
-    const unsubMutual = onSnapshot(doc(db, "follows", `${userId}_${currentUser.uid}`), (doc) => {
-        setIsMutual(doc.exists());
+    // 5. Check If they follow me
+    const unsubFollowsMe = onSnapshot(doc(db, "follows", `${userId}_${currentUser.uid}`), (doc) => {
+        setFollowsMe(doc.exists());
     });
 
     return () => {
@@ -87,7 +91,7 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
       unsubPosts();
       unsubLiked();
       unsubFollow();
-      unsubMutual();
+      unsubFollowsMe();
     };
   }, [userId, currentUser.uid]);
 
@@ -129,9 +133,10 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
         await batch.commit();
     } catch (e) {
         console.error("Follow Error:", e);
-        toast.error("Action failed. Please check permissions.");
+        toast.error("Action failed.");
     }
   };
+
   const handleShare = async () => {
     const shareUrl = `${window.location.origin}/?ref=${userId}`;
     if (navigator.share) {
@@ -230,48 +235,48 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
             </div>
           </div>
 
-          <div className="flex justify-center gap-3">
-            {!isOwner && (
-                <>
-                    <div className="flex items-center gap-2">
-                        {isFollowing ? (
-                            <div className="flex items-center gap-2 animate-in fade-in zoom-in-95 duration-300">
-                                <Button 
-                                    disabled
-                                    className="h-10 w-32 bg-zinc-900 border border-white/10 text-white font-black uppercase text-[10px] tracking-widest rounded-xl cursor-default opacity-100 shadow-xl flex items-center justify-center"
-                                >
-                                    <UserCheck className="w-4 h-4 mr-2 text-pink-500" />
-                                    Following
-                                </Button>
-                                <Button 
-                                    onClick={handleFollow}
-                                    className="h-10 w-10 bg-zinc-900 border border-white/10 text-zinc-400 hover:text-white hover:bg-red-600/20 hover:border-red-500/50 transition-all rounded-xl shadow-xl flex items-center justify-center p-0"
-                                >
-                                    <UserMinus className="w-5 h-5" />
-                                </Button>
-                            </div>
-                        ) : (
-                            <Button 
-                                onClick={handleFollow}
-                                className="h-10 w-40 bg-pink-600 hover:bg-pink-500 text-white font-black uppercase text-xs tracking-widest transition-all rounded-xl shadow-xl shadow-pink-600/20"
-                            >
-                                Follow
-                            </Button>
+                    <div className="flex justify-center gap-3">
+                        {!isOwner && (
+                            <>
+                                <div className="flex items-center gap-2">
+                                    {isFollowing ? (
+                                        <div className="flex items-center gap-2 animate-in fade-in zoom-in-95 duration-300">
+                                            <Button 
+                                                disabled
+                                                className="h-10 w-32 bg-zinc-900 border border-white/10 text-white font-black uppercase text-[10px] tracking-widest rounded-xl cursor-default opacity-100 shadow-xl flex items-center justify-center"
+                                            >
+                                                <UserCheck className="w-4 h-4 mr-2 text-pink-500" />
+                                                Following
+                                            </Button>
+                                            <Button 
+                                                onClick={handleFollow}
+                                                className="h-10 w-10 bg-zinc-900 border border-white/10 text-zinc-400 hover:text-white hover:bg-red-600/20 hover:border-red-500/50 transition-all rounded-xl shadow-xl flex items-center justify-center p-0"
+                                            >
+                                                <UserMinus className="w-5 h-5" />
+                                            </Button>
+                                        </div>
+                                    ) : (
+                                        <Button 
+                                            onClick={handleFollow}
+                                            className="h-10 w-40 bg-pink-600 hover:bg-pink-500 text-white font-black uppercase text-xs tracking-widest transition-all rounded-xl shadow-xl shadow-pink-600/20"
+                                        >
+                                            {isMutual ? 'Mutual Follow' : followsMe ? 'Follow Back' : 'Follow'}
+                                        </Button>
+                                    )}
+                                </div>
+
+                                {isMutual && (
+                                    <Button 
+                                        variant="outline" 
+                                        onClick={() => onMessage(userId)}
+                                        className="h-10 border-white/10 hover:bg-white/5 font-black uppercase text-[10px] tracking-widest px-6 rounded-xl animate-in slide-in-from-left-2"
+                                    >
+                                        <MessageSquare className="w-3.5 h-3.5 mr-2" /> Message
+                                    </Button>
+                                )}
+                            </>
                         )}
                     </div>
-
-                    {(isFollowing && isMutual) && (
-                        <Button 
-                            variant="outline" 
-                            onClick={() => onMessage(userId)}
-                            className="h-10 border-white/10 hover:bg-white/5 font-black uppercase text-[10px] tracking-widest px-6 rounded-xl animate-in slide-in-from-left-2"
-                        >
-                            <MessageSquare className="w-3.5 h-3.5 mr-2" /> Message
-                        </Button>
-                    )}
-                </>
-            )}
-          </div>
 
           <div className="space-y-3 px-4">
             <p className="text-gray-300 text-sm leading-relaxed max-w-sm mx-auto italic">"{profile.bio || 'No bio yet.'}"</p>
@@ -289,7 +294,7 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
             {['thoughts', 'media', 'likes'].map((t) => (
                 <TabsTrigger 
                     key={t} value={t} 
-                    className="flex-1 h-full data-[state=active]:bg-transparent data-[state=active]:text-white relative rounded-none font-black text-[10px] uppercase tracking-[0.2em] text-gray-400 transition-all"
+                    className="flex-1 h-full data-[state=active]:bg-transparent data-[state=active]:text-white relative rounded-none font-black text-[10px] uppercase tracking-widest text-gray-400 transition-all"
                 >
                     {t}
                     {activeTab === t && (
@@ -299,7 +304,7 @@ export default function PublicProfile({ userId, currentUser, onClose, onUserClic
             ))}
           </TabsList>
 
-          <div className="p-4 space-y-4">
+          <div className="p-4 space-y-4 text-white">
             {activeTab === 'thoughts' && (
                 thoughts.length === 0 ? <EmptyState icon={<TrendingUp />} text="NO THOUGHTS YET" /> :
                 thoughts.map(p => (
@@ -360,19 +365,57 @@ function EmptyState({ icon, text }: { icon: any, text: string }) {
     );
 }
 
+function PostGifts({ gifts }: { gifts?: Record<string, number> }) {
+    if (!gifts || Object.keys(gifts).length === 0) return null;
+    return (
+        <div className="flex flex-wrap gap-1 mt-2">
+            {Object.entries(gifts).map(([giftId, count]) => {
+                const gift = GIFTS.find(g => g.id === giftId);
+                if (!gift) return null;
+                return (
+                    <div key={giftId} className="flex items-center gap-1 bg-white/5 border border-white/10 rounded-full px-2 py-0.5 animate-in zoom-in-50">
+                        <span className="text-xs">{gift.icon}</span>
+                        <span className="text-[8px] font-black text-gray-400 uppercase">x{count}</span>
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
 function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onPin }: { post: any, currentUser: any, onOpenComments: (id: string) => void, profile: any, isPinned?: boolean, onPin?: () => void }) {
     const isLiked = post.likedBy?.includes(currentUser.uid);
     const isOwner = currentUser.uid === post.userId;
+    const [isGiftOpen, setIsGiftOpen] = useState(false);
+
+    const getTime = () => {
+        if (!post.timestamp) return 'just now';
+        try {
+            const date = post.timestamp.toDate ? post.timestamp.toDate() : new Date(post.timestamp);
+            return formatDistanceToNow(date, { addSuffix: true })
+                .replace('about ', '')
+                .replace('less than a minute ago', 'just now');
+        } catch (e) {
+            return 'just now';
+        }
+    };
 
     const handleLike = async () => {
         const postRef = doc(db, "posts", post.id);
         const authorRef = doc(db, "users", post.userId);
+        const userRef = doc(db, "users", currentUser.uid);
         if (isLiked) {
             await updateDoc(postRef, { likedBy: arrayRemove(currentUser.uid) });
             await updateDoc(authorRef, { totalLikes: increment(-1) });
         } else {
             await updateDoc(postRef, { likedBy: arrayUnion(currentUser.uid) });
             await updateDoc(authorRef, { totalLikes: increment(1) });
+            if (currentUser.uid !== post.userId) {
+                await updateDoc(userRef, { 
+                    engagementCountWeekly: increment(1),
+                    likesGiven: increment(1)
+                });
+            }
         }
     };
 
@@ -380,14 +423,22 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
         const shareUrl = `${window.location.origin}/app/feed?post=${post.id}`;
         if (navigator.share) {
             await navigator.share({ title: 'StudentPreneur Post', url: shareUrl });
+            await updateDoc(doc(db, "users", currentUser.uid), { 
+                engagementCountWeekly: increment(1),
+                sharesGiven: increment(1)
+            });
         } else {
             navigator.clipboard.writeText(shareUrl);
             toast.success("Link copied!");
+            await updateDoc(doc(db, "users", currentUser.uid), { 
+                engagementCountWeekly: increment(1),
+                sharesGiven: increment(1)
+            });
         }
     };
 
     return (
-        <Card className="bg-zinc-900/50 border-white/5 overflow-hidden shadow-xl group">
+        <Card className="bg-zinc-900/50 border-white/5 overflow-hidden shadow-xl group text-white">
             {isPinned && (
                 <div className="bg-pink-600/10 px-4 py-1.5 flex items-center justify-between border-b border-pink-500/10">
                     <div className="flex items-center gap-2">
@@ -404,12 +455,12 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
                                 post.userAvatar.length === 1 ? <span className="font-bold text-white text-xs">{post.userAvatar}</span> : <img src={post.userAvatar} className="w-full h-full object-cover" />
                             ) : <User className="w-4 h-4 text-gray-500" />}
                         </div>
-                        <div>
+                        <div className="text-left">
                             <div className="flex items-center gap-1.5">
-                                <p className="text-xs font-black text-white">{post.userName}</p>
+                                <p className="text-xs font-black text-white">@{post.userNickname || post.userName?.replace(/\s/g, '').toLowerCase()}</p>
                                 <VerifiedBadge user={post} size={12} />
                             </div>
-                            <p className="text-[9px] text-gray-500 font-bold uppercase">{new Date(post.timestamp).toLocaleDateString()}</p>
+                            <p className="text-[9px] text-gray-500 font-bold uppercase tracking-tighter">{getTime()}</p>
                         </div>
                     </div>
                     
@@ -447,7 +498,9 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
                     )}
                 </div>
 
-                <p className="text-gray-200 text-sm leading-relaxed whitespace-pre-wrap">{post.content}</p>
+                <p className="text-gray-200 text-sm leading-relaxed whitespace-pre-wrap text-left">{post.content}</p>
+
+                <PostGifts gifts={post.receivedGifts} />
 
                 {post.mediaUrl && (
                     <div className="rounded-2xl border border-white/10 overflow-hidden bg-black aspect-square max-h-[400px]">
@@ -471,6 +524,15 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
                             <MessageCircle className="w-4 h-4" />
                             <span className="text-[10px] font-black">{formatCount(post.comments || 0)}</span>
                         </button>
+                        {!isOwner && (
+                            <button 
+                                onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); setIsGiftOpen(true); }} 
+                                className="flex items-center gap-1.5 text-pink-500/60 hover:text-pink-500 transition-colors group"
+                            >
+                                <Gift className="w-4 h-4 transition-transform group-hover:scale-110" />
+                                <span className="text-[10px] font-black uppercase tracking-tighter">Gift</span>
+                            </button>
+                        )}
                     </div>
                     <div className="flex items-center gap-1.5 text-gray-700">
                         <Eye className="w-3.5 h-3.5" />
@@ -478,6 +540,16 @@ function ProfilePost({ post, currentUser, onOpenComments, profile, isPinned, onP
                     </div>
                 </div>
             </div>
+
+            <Drawer open={isGiftOpen} onOpenChange={setIsGiftOpen}>
+                <DrawerContent className="bg-transparent border-none">
+                    <DrawerHeader className="sr-only">
+                        <DrawerTitle>Send a Gift</DrawerTitle>
+                        <DrawerDescription>Support this builder with SP Tokens</DrawerDescription>
+                    </DrawerHeader>
+                    <GiftPanel postId={post.id} recipientId={post.userId} currentUser={currentUser} onClose={() => setIsGiftOpen(false)} />
+                </DrawerContent>
+            </Drawer>
         </Card>
     );
 }

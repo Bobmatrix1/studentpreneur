@@ -154,10 +154,13 @@ export default function UserProfilePage({ user, onUserClick }: UserProfilePagePr
 
   const impactScore = useMemo(() => {
     let base = 0;
+    const socialImpact = ((profile.likesGiven || 0) * 1) + ((profile.commentsGiven || 0) * 2) + ((profile.sharesGiven || 0) * 5);
+    const tokenImpact = (((profile.spentTokens || 0) + (profile.receivedTokens || 0)) / 10);
+    
     if (profile.role === 'contestant') {
-      base = ((profile.votes || 0) * 10) + ((profile.profileViews || 0) * 2);
+      base = ((profile.votes || 0) * 10) + ((profile.profileViews || 0) * 2) + tokenImpact + socialImpact;
     } else {
-      base = ((profile.votesCast || 0) * 5) + ((profile.spTokens || 0) / 10);
+      base = ((profile.votesCast || 0) * 5) + tokenImpact + socialImpact;
     }
     return profile.isVerified ? Math.floor(base * 1.2) : Math.floor(base);
   }, [profile]);
@@ -194,11 +197,27 @@ export default function UserProfilePage({ user, onUserClick }: UserProfilePagePr
                 <input id="avatar-upload" type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
             </div>
 
-            <div className="text-center md:text-left space-y-3 relative z-10">
-                <div className="flex flex-col md:flex-row md:items-center gap-3">
-                    <div className="flex items-center justify-center md:justify-start gap-3">
-                        <h1 className="text-3xl md:text-4xl font-black text-white tracking-tight">{profile.name}</h1>
-                        <VerifiedBadge user={profile} size={24} />
+            <div className="text-center md:text-left space-y-3 relative z-10 flex-1">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                        <div className="flex items-center justify-center md:justify-start gap-3">
+                            <h1 className="text-3xl md:text-4xl font-black text-white tracking-tight">{profile.name}</h1>
+                            <VerifiedBadge user={profile} size={24} />
+                        </div>
+                        <div className="flex items-center justify-center md:justify-start gap-2">
+                            <p className="text-gray-400 font-medium text-lg">@{profile.nickname || profile.name?.toLowerCase().replace(/\s+/g, '')}</p>
+                            <button 
+                                onClick={() => {
+                                    const tag = `@${profile.nickname || profile.name?.toLowerCase().replace(/\s+/g, '')}`;
+                                    navigator.clipboard.writeText(tag);
+                                    toast.success("Nickname copied!");
+                                }}
+                                className="p-1.5 hover:bg-white/10 rounded-full transition-colors text-gray-500 hover:text-white"
+                                title="Copy Nickname"
+                            >
+                                <Copy className="w-3.5 h-3.5" />
+                            </button>
+                        </div>
                     </div>
                     <Button 
                         variant="outline" 
@@ -209,14 +228,14 @@ export default function UserProfilePage({ user, onUserClick }: UserProfilePagePr
                         View Public Profile
                     </Button>
                 </div>
-                <div className="flex flex-wrap items-center justify-center md:justify-start gap-3">
+                <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 mt-2">
                     <Badge className="bg-pink-600/10 text-pink-500 border-pink-500/20 uppercase font-black tracking-widest text-[10px] px-3 py-1">
                         {profile.role || 'Voter'}
                     </Badge>
                     <span className="text-gray-500">•</span>
                     <span className="text-sm font-bold text-gray-400">{profile.email}</span>
                 </div>
-                <div className="flex items-center justify-center md:justify-start gap-6 pt-2">
+                <div className="flex items-center justify-center md:justify-start gap-6 pt-4">
                     <div className="text-center md:text-left">
                         <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest">Impact Score</p>
                         <p className="text-2xl font-black text-pink-500">{formatCount(impactScore)}</p>

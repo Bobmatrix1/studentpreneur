@@ -8,7 +8,7 @@ import {
     Heart, MessageCircle, Share2, Play, Plus, Volume2, VolumeX, 
     Music2, Home, User as UserCircle, Send, Search, TrendingUp, 
     Users as FriendsIcon, Loader2, Camera, Film, X, MessageSquare, Eye,
-    Trash2
+    Trash2, Gift
 } from 'lucide-react';
 import { 
     collection, query, where, orderBy, onSnapshot, doc, 
@@ -23,11 +23,16 @@ import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerDescription } f
 import PostComments from './PostComments';
 import MentionText from './MentionText';
 import UserMentionSelector from './UserMentionSelector';
+import { formatDistanceToNow } from 'date-fns';
+
+import GiftPanel from './GiftPanel';
+import { GIFTS } from '../../utils/gifts';
 
 interface Post {
   id: string;
   userId: string;
   userName: string;
+  userNickname?: string;
   userAvatar?: string;
   content: string;
   mediaUrl?: string;
@@ -37,6 +42,25 @@ interface Post {
   viewedBy?: string[];
   comments: number;
   isVerified?: boolean;
+  receivedGifts?: Record<string, number>;
+}
+
+function PostGifts({ gifts }: { gifts?: Record<string, number> }) {
+    if (!gifts || Object.keys(gifts).length === 0) return null;
+    return (
+        <div className="flex flex-wrap gap-1 mt-2">
+            {Object.entries(gifts).map(([giftId, count]) => {
+                const gift = GIFTS.find(g => g.id === giftId);
+                if (!gift) return null;
+                return (
+                    <div key={giftId} className="flex items-center gap-1 bg-white/5 border border-white/10 rounded-full px-2 py-0.5 animate-in zoom-in-50">
+                        <span className="text-xs">{gift.icon}</span>
+                        <span className="text-[8px] font-black text-gray-400 uppercase">x{count}</span>
+                    </div>
+                );
+            })}
+        </div>
+    );
 }
 
 // 1. TikTok Style Vertical Media Post
@@ -44,6 +68,7 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
     const videoRef = useRef<HTMLVideoElement>(null);
     const [isPlaying, setIsPlaying] = useState(false);
     const [isMuted, setIsMuted] = useState(true);
+    const [isGiftOpen, setIsGiftOpen] = useState(false);
     const isLiked = post.likedBy?.includes(user.uid);
 
     const handleLike = async () => {
@@ -58,7 +83,10 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
             await updateDoc(postDocRef, { likedBy: arrayUnion(user.uid) });
             await updateDoc(authorDocRef, { totalLikes: increment(1) });
             if (user.uid !== post.userId) {
-                await updateDoc(userRef, { engagementCountWeekly: increment(1) });
+                await updateDoc(userRef, { 
+                    engagementCountWeekly: increment(1),
+                    likesGiven: increment(1)
+                });
             }
         }
     };
@@ -82,6 +110,18 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
         if (videoRef.current) observer.observe(videoRef.current);
         return () => observer.disconnect();
     }, [post.id, user.uid]);
+
+    const getTime = () => {
+        if (!post.timestamp) return 'just now';
+        try {
+            const date = post.timestamp.toDate ? post.timestamp.toDate() : new Date(post.timestamp);
+            return formatDistanceToNow(date, { addSuffix: true })
+                .replace('about ', '')
+                .replace('less than a minute ago', 'just now');
+        } catch (e) {
+            return 'just now';
+        }
+    };
 
     return (
         <div id={`post-${post.id}`} className="snap-start h-full w-full relative bg-black flex flex-col justify-center overflow-hidden">
@@ -125,17 +165,27 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
                     <div className="p-3 rounded-full bg-black/40 backdrop-blur-md"><MessageCircle className="w-7 h-7 text-white" /></div>
                     <span className="text-white text-xs font-black drop-shadow-md">{formatCount(post.comments || 0)}</span>
                 </button>
+                <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); setIsGiftOpen(true); }} className="flex flex-col items-center gap-1">
+                    <div className="p-3 rounded-full bg-black/40 backdrop-blur-md border border-pink-500/20"><Gift className="w-7 h-7 text-pink-500" /></div>
+                    <span className="text-white text-[10px] font-black drop-shadow-md uppercase tracking-tighter">Gift</span>
+                </button>
                 <button 
                     onClick={async (e) => { 
                         (e.currentTarget as HTMLButtonElement).blur();
                         const shareUrl = `${window.location.origin}/app/feed?post=${post.id}`;
                         if (navigator.share) {
                             await navigator.share({ title: 'StudentPreneur Post', url: shareUrl });
-                            await updateDoc(doc(db, "users", post.userId), { engagementCountWeekly: increment(1) });
+                            await updateDoc(doc(db, "users", user.uid), { 
+                                engagementCountWeekly: increment(1),
+                                sharesGiven: increment(1)
+                            });
                         } else {
                             navigator.clipboard.writeText(shareUrl);
                             toast.success("Link copied!");
-                            await updateDoc(doc(db, "users", post.userId), { engagementCountWeekly: increment(1) });
+                            await updateDoc(doc(db, "users", user.uid), { 
+                                engagementCountWeekly: increment(1),
+                                sharesGiven: increment(1)
+                            });
                         }
                     }} 
                     className="flex flex-col items-center gap-1 text-white"
@@ -148,9 +198,15 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
             <div className="absolute bottom-20 left-0 right-0 p-6 bg-gradient-to-t from-black/80 to-transparent z-10 pointer-events-none">
                 <div className="space-y-2 max-w-[80%] pointer-events-auto">
                     <div className="flex items-center gap-2" onClick={() => onUserClick(post.userId)}>
-                        <h3 className="font-black text-white text-lg drop-shadow-lg group-hover:text-pink-500 transition-colors cursor-pointer">@{post.userName}</h3>
+                        <h3 className="font-black text-white text-lg drop-shadow-lg group-hover:text-pink-500 transition-colors cursor-pointer">
+                            @{post.userNickname || post.userName?.replace(/\s+/g, '').toLowerCase()}
+                        </h3>
                         <VerifiedBadge user={post} size={16} />
+                        <span className="text-[10px] text-white/40 font-bold uppercase ml-1">
+                            • {getTime()}
+                        </span>
                     </div>
+                    <PostGifts gifts={post.receivedGifts} />
                     <MentionText 
                         text={post.content} 
                         onUserClick={onUserClick}
@@ -159,6 +215,16 @@ function MediaPost({ post, user, onOpenComments, onUserClick }: { post: Post, us
                     <div className="flex items-center gap-2 text-white/80"><Music2 className="w-4 h-4 animate-spin-slow" /><span className="text-xs font-bold uppercase tracking-widest overflow-hidden whitespace-nowrap marquee">Original Audio - StudentPreneur Social</span></div>
                 </div>
             </div>
+
+            <Drawer open={isGiftOpen} onOpenChange={setIsGiftOpen}>
+                <DrawerContent className="bg-transparent border-none">
+                    <DrawerHeader className="sr-only">
+                        <DrawerTitle>Send a Gift</DrawerTitle>
+                        <DrawerDescription>Support this builder with SP Tokens</DrawerDescription>
+                    </DrawerHeader>
+                    <GiftPanel postId={post.id} recipientId={post.userId} currentUser={user} onClose={() => setIsGiftOpen(false)} />
+                </DrawerContent>
+            </Drawer>
         </div>
     );
 }
@@ -168,6 +234,7 @@ function ThoughtsPost({ post, user, onOpenComments, onUserClick }: { post: Post,
   const isLiked = post.likedBy?.includes(user.uid);
   const isOwner = user.uid === post.userId;
   const cardRef = useRef<HTMLDivElement>(null);
+  const [isGiftOpen, setIsGiftOpen] = useState(false);
 
   useEffect(() => {
     const observer = new IntersectionObserver((entries) => {
@@ -185,6 +252,7 @@ function ThoughtsPost({ post, user, onOpenComments, onUserClick }: { post: Post,
   const handleLike = async () => {
     const postDocRef = doc(db, "posts", post.id);
     const authorDocRef = doc(db, "users", post.userId);
+    const userRef = doc(db, "users", user.uid);
     try {
         if (isLiked) {
             await updateDoc(postDocRef, { likedBy: arrayRemove(user.uid) });
@@ -192,9 +260,28 @@ function ThoughtsPost({ post, user, onOpenComments, onUserClick }: { post: Post,
         } else {
             await updateDoc(postDocRef, { likedBy: arrayUnion(user.uid) });
             await updateDoc(authorDocRef, { totalLikes: increment(1) });
+            if (user.uid !== post.userId) {
+                await updateDoc(userRef, { 
+                    engagementCountWeekly: increment(1),
+                    likesGiven: increment(1)
+                });
+            }
         }
     } catch (e) { console.error(e); }
   };
+
+  const getTime = () => {
+    if (!post.timestamp) return 'just now';
+    try {
+        const date = post.timestamp.toDate ? post.timestamp.toDate() : new Date(post.timestamp);
+        return formatDistanceToNow(date, { addSuffix: true })
+            .replace('about ', '')
+            .replace('less than a minute ago', 'just now');
+    } catch (e) {
+        return 'just now';
+    }
+  };
+
   return (
     <Card id={`post-${post.id}`} ref={cardRef} className="bg-zinc-950 border-white/5 overflow-hidden border-l-4 border-l-pink-600/30">
       <div className="p-4 space-y-4 text-white">
@@ -205,10 +292,12 @@ function ThoughtsPost({ post, user, onOpenComments, onUserClick }: { post: Post,
             </div>
             <div className="space-y-0.5">
               <div className="flex items-center gap-1.5 cursor-pointer group/name" onClick={() => onUserClick(post.userId)}>
-                <p className="text-white font-black text-sm group-hover/name:text-pink-500 transition-colors">{post.userName}</p>
+                <p className="text-white font-black text-sm group-hover/name:text-pink-500 transition-colors">
+                    @{post.userNickname || post.userName?.replace(/\s+/g, '').toLowerCase()}
+                </p>
                 <VerifiedBadge user={post} size={12} />
               </div>
-              <p className="text-[10px] text-gray-500 font-bold uppercase tracking-tighter">{post.timestamp ? new Date(post.timestamp).toLocaleDateString() : 'Just now'}</p>
+              <p className="text-[10px] text-gray-500 font-bold uppercase tracking-tighter">{getTime()}</p>
             </div>
           </div>
           {isOwner && (
@@ -222,6 +311,8 @@ function ThoughtsPost({ post, user, onOpenComments, onUserClick }: { post: Post,
             className="text-gray-300 text-sm leading-relaxed whitespace-pre-wrap block"
         />
 
+        <PostGifts gifts={post.receivedGifts} />
+
         <div className="flex items-center justify-between pt-2">
           <div className="flex items-center gap-6">
             <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); handleLike(); }} className={cn("flex items-center gap-1.5 transition-all text-xs font-black", isLiked ? "text-pink-500" : "text-gray-500 hover:text-white")}>
@@ -230,10 +321,23 @@ function ThoughtsPost({ post, user, onOpenComments, onUserClick }: { post: Post,
             <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); onOpenComments(post.id); }} className="flex items-center gap-1.5 text-gray-500 hover:text-blue-400 transition-colors text-xs font-black">
               <MessageCircle className="w-4 h-4" /> {formatCount(post.comments || 0)}
             </button>
+            <button onClick={(e) => { (e.currentTarget as HTMLButtonElement).blur(); setIsGiftOpen(true); }} className="flex items-center gap-1.5 text-pink-500/60 hover:text-pink-500 transition-colors text-xs font-black">
+              <Gift className="w-4 h-4" /> Gift
+            </button>
           </div>
           <div className="flex items-center gap-1 text-gray-800 text-[10px] font-black uppercase"><Eye className="w-3 h-3" /> {formatCount(post.viewedBy?.length || 0)}</div>
         </div>
       </div>
+
+      <Drawer open={isGiftOpen} onOpenChange={setIsGiftOpen}>
+        <DrawerContent className="bg-transparent border-none">
+            <DrawerHeader className="sr-only">
+                <DrawerTitle>Send a Gift</DrawerTitle>
+                <DrawerDescription>Support this builder with SP Tokens</DrawerDescription>
+            </DrawerHeader>
+            <GiftPanel postId={post.id} recipientId={post.userId} currentUser={user} onClose={() => setIsGiftOpen(false)} />
+        </DrawerContent>
+      </Drawer>
     </Card>
   );
 }
@@ -246,7 +350,8 @@ function PostCreator({ user, onPostCreated }: { user: any, onPostCreated: () => 
 
     const handleMentionSelect = (selectedUser: any) => {
         const parts = content.split(' ');
-        parts[parts.length - 1] = `@${selectedUser.name.replace(/\s+/g, '').toLowerCase()} `;
+        const tag = selectedUser.nickname || selectedUser.name.replace(/\s+/g, '').toLowerCase();
+        parts[parts.length - 1] = `@${tag} `;
         setContent(parts.join(' '));
         setMentionSearch(null);
     };
@@ -292,7 +397,10 @@ function PostCreator({ user, onPostCreated }: { user: any, onPostCreated: () => 
         setLoading(true);
         try {
             const postRef = await addDoc(collection(db, "posts"), {
-                userId: user.uid, userName: user.name, userAvatar: user.profileUrl || user.name?.[0]?.toUpperCase() || 'U',
+                userId: user.uid, 
+                userName: user.name, 
+                userNickname: user.nickname || user.name.replace(/\s+/g, '').toLowerCase(),
+                userAvatar: user.profileUrl || user.name?.[0]?.toUpperCase() || 'U',
                 content, isVerified: user.isVerified || false, verificationType: user.verificationType || null,
                 role: user.role || 'student', likedBy: [], viewedBy: [], comments: 0, timestamp: new Date().toISOString()
             });
@@ -332,7 +440,8 @@ function MediaCreator({ user, onPostCreated, onClose }: { user: any, onPostCreat
 
     const handleMentionSelect = (selectedUser: any) => {
         const parts = content.split(' ');
-        parts[parts.length - 1] = `@${selectedUser.name.replace(/\s+/g, '').toLowerCase()} `;
+        const tag = selectedUser.nickname || selectedUser.name.replace(/\s+/g, '').toLowerCase();
+        parts[parts.length - 1] = `@${tag} `;
         setContent(parts.join(' '));
         setMentionSearch(null);
     };
@@ -393,7 +502,10 @@ function MediaCreator({ user, onPostCreated, onClose }: { user: any, onPostCreat
             const data = await res.json();
             
             const postRef = await addDoc(collection(db, "posts"), {
-                userId: user.uid, userName: user.name, userAvatar: user.profileUrl || user.name?.[0]?.toUpperCase() || 'U',
+                userId: user.uid, 
+                userName: user.name, 
+                userNickname: user.nickname || user.name.replace(/\s+/g, '').toLowerCase(),
+                userAvatar: user.profileUrl || user.name?.[0]?.toUpperCase() || 'U',
                 content, mediaUrl: data.secure_url, mediaType: resourceType, isVerified: user.isVerified || false, 
                 verificationType: user.verificationType || null, role: user.role || 'student', likedBy: [], 
                 viewedBy: [], comments: 0, timestamp: new Date().toISOString()

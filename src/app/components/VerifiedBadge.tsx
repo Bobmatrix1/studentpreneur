@@ -13,8 +13,12 @@ interface VerifiedBadgeProps {
 export default function VerifiedBadge({ user, className, size = 16 }: VerifiedBadgeProps) {
   let colorClass = "";
   
-  // 1. If explicitly verified, use that specific type color
-  if (user.isVerified) {
+  // 1. Priority: If Admin, always show Pink
+  if (user.role === 'admin') {
+    colorClass = "text-pink-500";
+  }
+  // 2. If explicitly verified, use that specific type color
+  else if (user.isVerified) {
     if (user.verificationType === 'partner_green') {
       colorClass = "text-green-500";
     } else if (user.verificationType === 'admin_pink') {
@@ -24,10 +28,6 @@ export default function VerifiedBadge({ user, className, size = 16 }: VerifiedBa
       colorClass = "text-blue-500";
     }
   } 
-  // 2. Fallback: If not explicitly verified but is an admin, show pink
-  else if (user.role === 'admin') {
-    colorClass = "text-pink-500";
-  }
 
   if (!colorClass) return null;
 

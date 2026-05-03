@@ -285,10 +285,16 @@ export default function Wallet({ user }: WalletProps) {
         const batch = writeBatch(db);
         
         const senderRef = doc(db, "users", user.uid);
-        batch.update(senderRef, { spTokens: increment(-amount) });
+        batch.update(senderRef, { 
+            spTokens: increment(-amount),
+            spentTokens: increment(amount)
+        });
         
         const receiverRef = doc(db, "users", transferTargetUser.id);
-        batch.update(receiverRef, { spTokens: increment(amount) });
+        batch.update(receiverRef, { 
+            spTokens: increment(amount),
+            receivedTokens: increment(amount)
+        });
 
         // Sender Transaction Record
         const senderTxRef = doc(collection(db, `wallets/${user.uid}/transactions`));
@@ -504,7 +510,7 @@ export default function Wallet({ user }: WalletProps) {
 
             <div className="space-y-3">
                 {transactions.map((tx, idx) => {
-                    const isCredit = tx.type === 'win' || tx.type === 'transfer_in' || tx.type === 'reward';
+                    const isCredit = tx.type === 'win' || tx.type === 'transfer_in' || tx.type === 'reward' || tx.type === 'gift_received';
                     return (
                         <motion.div
                             key={tx.id}
@@ -519,6 +525,8 @@ export default function Wallet({ user }: WalletProps) {
                                 {tx.type === 'win' ? <Lucide.Gift className="w-5 h-5 text-emerald-500" /> : 
                                  tx.type === 'transfer_in' ? <Lucide.ArrowDownLeft className="w-5 h-5 text-emerald-500" /> :
                                  tx.type === 'transfer_out' ? <Lucide.ArrowUpRight className="w-5 h-5 text-orange-500" /> :
+                                 tx.type === 'gift_sent' ? <Gift className="w-5 h-5 text-orange-500" /> :
+                                 tx.type === 'gift_received' ? <Gift className="w-5 h-5 text-emerald-500" /> :
                                  <Lucide.Banknote className="w-5 h-5 text-orange-500" />}
                             </div>
 
@@ -526,6 +534,8 @@ export default function Wallet({ user }: WalletProps) {
                                 <p className="text-xs font-bold text-white uppercase truncate">
                                     {tx.type === 'transfer_out' ? `Sent to ${tx.toUser}` :
                                      tx.type === 'transfer_in' ? `Received from ${tx.fromUser}` :
+                                     tx.type === 'gift_sent' ? `GIFTED ${tx.giftId?.toUpperCase()} TO @${(tx.recipientNickname || 'BUILDER').toUpperCase()}` :
+                                     tx.type === 'gift_received' ? `RECEIVED ${tx.giftId?.toUpperCase()} FROM @${(tx.senderNickname || tx.senderName || 'USER').toUpperCase()}` :
                                      tx.type === 'win' && tx.prize?.label?.toLowerCase().includes('power') ? `Tokens from Power` :
                                      tx.prize?.label || tx.type.replace('_', ' ')}
                                 </p>

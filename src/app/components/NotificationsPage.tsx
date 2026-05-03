@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Bell, Megaphone, CheckCheck, Trash2, ArrowLeft, ExternalLink, Calendar, Clock, ChevronRight, Image as ImageIcon, Film, Loader2, Zap } from 'lucide-react';
+import { Bell, Megaphone, CheckCheck, Trash2, ArrowLeft, ExternalLink, Calendar, Clock, ChevronRight, Image as ImageIcon, Film, Loader2, Zap, User } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from './ui/card';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
@@ -198,7 +198,36 @@ export default function NotificationsPage({ user, onUserClick, preSelectedId, on
                                             <p className="text-xs font-black text-white uppercase truncate">{n.title}</p>
                                             <p className="text-[8px] text-zinc-600 font-bold shrink-0">{new Date(n.timestamp).toLocaleDateString()}</p>
                                         </div>
-                                        <p className="text-[10px] text-zinc-500 font-bold line-clamp-2 leading-relaxed">{n.content || n.message}</p>
+                                        <p className="text-[10px] text-zinc-500 font-bold line-clamp-2 leading-relaxed mb-3">{n.content || n.message}</p>
+                                        
+                                        <div className="flex gap-2">
+                                            {n.postId && (
+                                                <Button 
+                                                    size="sm"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onViewPost?.(n.postId, n.commentId);
+                                                    }}
+                                                    className="h-7 px-3 bg-pink-600 hover:bg-pink-500 text-[9px] font-black uppercase tracking-widest rounded-lg shadow-lg shadow-pink-600/20"
+                                                >
+                                                    <ExternalLink className="w-3 h-3 mr-1" />
+                                                    View Post
+                                                </Button>
+                                            )}
+                                            {n.type === 'new_follower' && n.fromUser && (
+                                                <Button 
+                                                    size="sm"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        onUserClick(n.fromUser);
+                                                    }}
+                                                    className="h-7 px-3 bg-blue-600 hover:bg-blue-500 text-[9px] font-black uppercase tracking-widest rounded-lg shadow-lg shadow-blue-600/20"
+                                                >
+                                                    <User className="w-3 h-3 mr-1" />
+                                                    View Profile
+                                                </Button>
+                                            )}
+                                        </div>
                                     </div>
                                 </div>
                             </div>
@@ -265,6 +294,16 @@ export default function NotificationsPage({ user, onUserClick, preSelectedId, on
                                 >
                                     <ExternalLink className="w-4 h-4 mr-2" />
                                     View Post
+                                </Button>
+                            )}
+
+                            {selectedNotification.type === 'new_follower' && selectedNotification.fromUser && (
+                                <Button 
+                                    onClick={() => onUserClick(selectedNotification.fromUser)}
+                                    className="w-full bg-blue-600 hover:bg-blue-500 font-black uppercase tracking-widest h-12 rounded-xl mt-4"
+                                >
+                                    <User className="w-4 h-4 mr-2" />
+                                    View Profile
                                 </Button>
                             )}
 

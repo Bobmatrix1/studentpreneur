@@ -145,6 +145,7 @@ export default function PostComments({ postId, user, onClose, onUserClick, highl
       const commentData: any = {
         userId: user.uid,
         userName: user.name,
+        userNickname: user.nickname || user.name.replace(/\s+/g, '').toLowerCase(),
         userAvatar: user.profileUrl || user.name.charAt(0),
         content: newComment.trim(),
         timestamp: serverTimestamp(),
@@ -163,6 +164,10 @@ export default function PostComments({ postId, user, onClose, onUserClick, highl
       const docRef = await addDoc(collection(db, "posts", postId, "comments"), commentData);
       const postRef = doc(db, "posts", postId);
       await updateDoc(postRef, { comments: increment(1) });
+      await updateDoc(doc(db, "users", user.uid), { 
+          engagementCountWeekly: increment(1),
+          commentsGiven: increment(1)
+      });
 
       await handleMentionNotification(newComment.trim(), docRef.id);
 
@@ -180,6 +185,7 @@ export default function PostComments({ postId, user, onClose, onUserClick, highl
       }
 
       setNewComment('');
+      setMentionSearch(null);
       setReplyTo(null);
     } catch (error) {
       toast.error("Failed to post");
@@ -236,8 +242,12 @@ export default function PostComments({ postId, user, onClose, onUserClick, highl
 
       if (deletedCount > 0) {
         const postRef = doc(db, "posts", postId);
+        const postSnap = await getDoc(postRef);
+        const currentCount = postSnap.data()?.comments || 0;
+        const newCount = Math.max(0, currentCount - deletedCount);
+        
         batch.update(postRef, { 
-            comments: increment(-deletedCount) 
+            comments: newCount
         });
         await batch.commit();
         toast.success("Deleted");
@@ -293,7 +303,7 @@ export default function PostComments({ postId, user, onClose, onUserClick, highl
             <AnimatePresence>
                 {replyTo && (
                     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} className="flex items-center justify-between px-4 py-2 bg-pink-600/10 rounded-t-xl border-x border-t border-white/5">
-                        <p className="text-[10px] font-black text-pink-500 uppercase tracking-widest">Replying to {replyTo.userName}</p>
+                        <p className="text-[10px] font-black text-pink-500 uppercase tracking-widest">Replying to @{replyTo.userNickname || replyTo.userName}</p>
                         <button onClick={() => setReplyTo(null)} className="text-gray-500 hover:text-white"><X className="w-3 h-3" /></button>
                     </motion.div>
                 )}
@@ -444,12 +454,12 @@ function CommentItem({ comment, user, isReply = false, mainCommentId, onReply, o
             
             <div className="flex-1 space-y-1 min-w-0">
                 <div className="flex items-center flex-wrap gap-y-1">
-                    <span className="text-[11px] font-black text-gray-500 uppercase cursor-pointer hover:text-white transition-colors" onClick={() => onUserClick?.(comment.userId)}>{comment.userName}</span>
+                    <span className="text-[11px] font-black text-gray-500 uppercase cursor-pointer hover:text-white transition-colors" onClick={() => onUserClick?.(comment.userId)}>@{comment.userNickname || comment.userName}</span>
                     <VerifiedBadge user={comment} size={10} className="mx-1" />
                     {comment.repliedToName && isLevel2Plus && (
                         <div className="flex items-center">
                             <Play className="w-2 h-2 fill-zinc-700 text-zinc-700 mx-1.5" />
-                            <span className="text-[11px] font-black text-gray-600 uppercase">{comment.repliedToName}</span>
+                            <span className="text-[11px] font-black text-gray-600 uppercase">@{comment.repliedToNickname || comment.repliedToName}</span>
                         </div>
                     )}
                     {comment.role === 'admin' && <span className="text-[7px] bg-red-600/20 text-red-500 px-1.5 py-0.5 ml-2 rounded font-black uppercase">Admin</span>}

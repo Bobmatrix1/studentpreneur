@@ -28,28 +28,35 @@ service cloud.firestore {
       allow read: if true; 
       allow create: if isAuthenticated() && isOwner(userId);
       allow update: if isAuthenticated() && (
-        // Owners can update their own info including online status
-        // BUT protected from changing role, tokens, or verified status
-        (isOwner(userId) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isVerified', 'spTokens'])) ||
+        isAdmin() || // Priority 1: Admins can update EVERYTHING
         
-        // TOKEN TRANSFER LOGIC:
-        // 1. Owner can decrement their own tokens (sending)
-        (isOwner(userId) && request.resource.data.spTokens < resource.data.spTokens) ||
-        // 2. Owner can increment their own tokens (winning/rewards)
-        (isOwner(userId) && request.resource.data.spTokens > resource.data.spTokens) ||
-        // 3. Non-owners can ONLY increment another user's tokens (receiving a transfer)
-        (!isOwner(userId) && request.resource.data.spTokens > resource.data.spTokens && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['spTokens'])) ||
+        // Priority 2: Owner updates
+        (isOwner(userId) && (
+            // Normal updates (bio, name, etc.) - lock down sensitive fields
+            (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isVerified', 'spTokens'])) ||
+            
+            // Allow initial role selection
+            ((resource.data.role == null || resource.data.role == 'student') && 
+             (request.resource.data.role == 'voter' || request.resource.data.role == 'contestant_pending') &&
+             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isVerified', 'spTokens'])) ||
+             
+            // Token self-updates (Send/Receive logic)
+            (request.resource.data.spTokens != resource.data.spTokens && 
+             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isVerified']))
+        )) ||
         
-        // SOCIAL & ENGAGEMENT LOGIC:
-        // Other users can ONLY update these specific counters on your profile
+        // Priority 3: Token Transfer (Recipient increment)
+        (!isOwner(userId) && request.resource.data.spTokens > resource.data.spTokens && 
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['spTokens'])) ||
+        
+        // Priority 4: Social engagement increments
         (!isOwner(userId) && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'totalLikes', 
             'followersCount', 
             'profileViews',
             'engagementCountWeekly',
             'powerLikesCount'
-        ])) ||
-        isAdmin()
+        ]))
       );
       allow delete: if isAdmin();
     }
@@ -74,9 +81,9 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isAuthenticated();
       allow update: if isAuthenticated() && (
+        isAdmin() ||
         isOwner(resource.data.userId) || 
-        request.resource.data.diff(resource.data).affectedKeys().hasAny(['likedBy', 'viewedBy', 'comments']) ||
-        isAdmin()
+        request.resource.data.diff(resource.data).affectedKeys().hasAny(['likedBy', 'viewedBy', 'comments'])
       );
       allow delete: if isAuthenticated() && (resource.data.userId == request.auth.uid || isAdmin());
       
