@@ -1,17 +1,28 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import cors from 'cors';
-import { startNotificationListener, startCleanupJob } from './notificationService';
+import { startNotificationListener, startCleanupJob } from './notificationService.js';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
-import * as admin from 'firebase-admin';
+import admin from 'firebase-admin';
 import cron from 'node-cron';
 
 import axios from 'axios';
+import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 dotenv.config();
 
+const s3 = new S3Client({
+  region: 'auto',
+  endpoint: `https://${process.env.CLOUDFLARE_R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+  credentials: {
+    accessKeyId: process.env.CLOUDFLARE_R2_ACCESS_KEY_ID || '',
+    secretAccessKey: process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY || '',
+  },
+});
+
 const app = express();
-const port = process.env.PORT || 5000;
+const port = Number(process.env.PORT) || 5000;
 
 app.use(cors());
 app.use(express.json());
@@ -138,6 +149,35 @@ app.get('/', (req, res) => {
 
 app.get('/test', (req, res) => {
     res.json({ status: 'ok', message: 'Backend is reachable' });
+});
+
+// Cloudflare R2 Pre-signed URL Endpoint
+app.post('/api/get-presigned-url', async (req: any, res: any) => {
+    try {
+        const { fileName, fileType } = req.body;
+        if (!fileName || !fileType) {
+            return res.status(400).json({ error: 'fileName and fileType are required' });
+        }
+
+        // Create unique file name
+        const uniqueId = Math.random().toString(36).substring(2, 15) + '_' + Date.now();
+        const cleanFileName = fileName.replace(/[^a-zA-Z0-9.-]/g, '_');
+        const r2Key = `${uniqueId}_${cleanFileName}`;
+
+        const command = new PutObjectCommand({
+            Bucket: process.env.CLOUDFLARE_R2_BUCKET_NAME || 'studentpreneur-storage',
+            Key: r2Key,
+            ContentType: fileType,
+        });
+
+        const uploadUrl = await getSignedUrl(s3, command, { expiresIn: 300 });
+        const publicUrl = `${process.env.CLOUDFLARE_R2_PUBLIC_URL}/${r2Key}`;
+
+        res.json({ uploadUrl, publicUrl });
+    } catch (e: any) {
+        console.error('Error generating pre-signed URL:', e);
+        res.status(500).json({ error: 'Failed to generate upload URL', details: e.message });
+    }
 });
 
 // Paystack Verification (Partial logic shown)

@@ -11,6 +11,7 @@ import { doc, updateDoc, getDoc } from 'firebase/firestore';
 import { db } from '../../utils/firebase';
 import { toast } from 'sonner';
 import { cn } from './ui/utils';
+import { uploadToCloudflare } from '../../utils/upload';
 import ReactCrop, { type Crop, type PixelCrop, centerCrop, makeAspectCrop } from 'react-image-crop';
 import 'react-image-crop/dist/ReactCrop.css';
 import { Upload, Camera, ImageIcon, Crop as CropIcon, ImagePlus, ArrowLeft, Zap, Rocket, CheckCircle2, Loader2, Trash2, Search, ChevronsUpDown, Check } from 'lucide-react';
@@ -162,16 +163,7 @@ export default function RegisterContestantPage({ user, onBack, isEmbed }: Regist
     }
   };
 
-  const uploadToCloudinary = async (blob: Blob) => {
-    const data = new FormData();
-    data.append('file', blob);
-    data.append('upload_preset', 'studentpreneur');
-    const cloudName = 'drivga8nv'; 
-    const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, { method: 'POST', body: data });
-    if (!response.ok) throw new Error('Failed to upload image');
-    const result = await response.json();
-    return result.secure_url;
-  };
+  const uploadToCloudinary = uploadToCloudflare;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

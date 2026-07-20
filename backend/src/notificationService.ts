@@ -1,4 +1,4 @@
-import * as admin from 'firebase-admin';
+import admin from 'firebase-admin';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
@@ -7,7 +7,7 @@ import * as path from 'path';
 
 // Initialize Firebase Admin
 try {
-    const serviceAccountPath = path.join(__dirname, '..', 'studentpreneur-ea5be-firebase-adminsdk-fbsvc-6cdb96992b.json');
+    const serviceAccountPath = path.join(process.cwd(), 'studentpreneur-ea5be-firebase-adminsdk-fbsvc-6cdb96992b.json');
     
     initializeApp({
         credential: admin.credential.cert(serviceAccountPath)
@@ -120,7 +120,10 @@ async function sendPushNotification(announcement: any) {
             const failedTokens: string[] = [];
             response.responses.forEach((resp, idx) => {
                 if (!resp.success) {
-                    failedTokens.push(tokens[idx]);
+                    const token = tokens[idx];
+                    if (token) {
+                        failedTokens.push(token);
+                    }
                 }
             });
             console.log('Failed tokens:', failedTokens);

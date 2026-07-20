@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { 
     Users, Trophy, TrendingUp, UserCog, Bell, Download, Shield, Trash2, 
     Edit, Plus, X, Save, MessageSquare, Globe, Newspaper, ImagePlus, 
-    Loader2, Eye, CheckCircle, XCircle, Crown, Store, Zap, Gift, Calendar, Copy, ShieldCheck, Settings, Search, Camera, ArrowRight, UserPlus, Heart, Film, ExternalLink
+    Loader2, Eye, CheckCircle, XCircle, Crown, Store, Zap, Gift, Calendar, Copy, ShieldCheck, Settings, Search, Camera, ArrowRight, UserPlus, Heart, Film, ExternalLink, Repeat, User as UserCircle, Share2, MessageCircle
 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
@@ -10,15 +10,18 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import { Badge } from './ui/badge';
 import { cn, formatCount } from './ui/utils';
 import { toast } from 'sonner';
-import { collection, query, where, getDocs, doc, updateDoc, deleteDoc, onSnapshot, addDoc, setDoc, orderBy, collectionGroup, getDoc, writeBatch, increment, serverTimestamp, limit } from 'firebase/firestore';
+import { uploadToCloudflare } from '../../utils/upload';
+import { collection, query, where, getDocs, doc, updateDoc, deleteDoc, onSnapshot, addDoc, setDoc, orderBy, collectionGroup, getDoc, writeBatch, increment, serverTimestamp, limit, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { db, rtdb, firebaseConfig } from '../../utils/firebase';
 import { ref as rtdbRef, onValue } from 'firebase/database';
+import { GIFTS } from '../../utils/gifts';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { Label } from './ui/label';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from './ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Switch } from './ui/switch';
+import { motion, AnimatePresence } from 'motion/react';
 import { initializeApp, deleteApp } from 'firebase/app';
 import { getAuth, createUserWithEmailAndPassword } from 'firebase/auth';
 import VerifiedBadge from './VerifiedBadge';
@@ -179,19 +182,7 @@ export default function AdminDashboard({ user, onTabChange, onUserClick }: Admin
     document.body.removeChild(link);
   };
 
-  const uploadToCloudinary = async (file: File) => {
-    const data = new FormData();
-    data.append('file', file);
-    data.append('upload_preset', 'studentpreneur');
-    const cloudName = 'drivga8nv';
-    const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`, { method: 'POST', body: data });
-    if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.error?.message || 'Upload failed');
-    }
-    const result = await res.json();
-    return result.secure_url;
-  };
+  const uploadToCloudinary = uploadToCloudflare;
 
   const processWeeklyRewardsInternal = async () => {
     setLoading(true);
@@ -428,6 +419,173 @@ export default function AdminDashboard({ user, onTabChange, onUserClick }: Admin
   
   const [editingContent, setEditingContent] = useState<boolean>(false);
   const [tempContent, setTempContent] = useState<any>({});
+
+  // Cheat Sheet States
+  const [cheatPostLink, setCheatPostLink] = useState('');
+  const [cheatPostData, setCheatPostData] = useState<any>(null);
+  const [cheatLoading, setCheatLoading] = useState(false);
+  const [cheatInputs, setCheatInputs] = useState<Record<string, string>>({
+    likedBy: '0',
+    echoesCount: '0',
+    shares: '0',
+    viewedBy: '0',
+    comments: '0',
+    gifts: '0'
+  });
+  
+  // Forge Inputs
+  const [cheatMetrics, setCheatMetrics] = useState({
+    likes: '0',
+    echoes: '0',
+    shares: '0',
+    views: '0',
+    gifts: '0'
+  });
+  const [selectedCheatGift, setSelectedCheatGift] = useState('rose');
+  const [botCommentCount, setBotCommentCount] = useState('0');
+
+  const BOT_NAMES = ['Ahmad', 'Blessing', 'Chidi', 'David', 'Efe', 'Femi', 'Grace', 'Hassan', 'Ibrahim', 'Joy', 'Kelechi', 'Ladi', 'Musa', 'Ngozi', 'Ola', 'Patience', 'Quincy', 'Rachael', 'Sani', 'Tunde', 'Uche', 'Victoria', 'Wole', 'Yusuf', 'Zainab'];
+  const BOT_COMMENTS = [
+    'Great project! Keep building! 🚀', 'Love the vision here. 💎', 'Pure impact! StudentPreneur to the world! 🔥',
+    'This is exactly what we need. 🙌', 'Amazing growth! Proud of you. 📈', 'Keep pushing the boundaries! 🌟',
+    'Inspiring work! Nigerian youths are building. 🇳🇬', 'The future is bright with projects like this. ✨',
+    'This deserves more attention. 🗣️', 'Excellent execution! 👏', 'Top tier work! 👑', 'Solid build. Let’s go! ⚡',
+    'I’m following this journey closely. 👀', 'Impactful and necessary. 💚', 'Brilliant stuff! 🧠'
+  ];
+
+  const fetchPostByLink = async () => {
+    if (!cheatPostLink.includes('post=')) {
+        toast.error("Invalid post link. Copy from the Share button.");
+        return;
+    }
+    setCheatLoading(true);
+    try {
+        const url = new URL(cheatPostLink);
+        const postId = url.searchParams.get('post');
+        if (!postId) throw new Error("ID not found");
+        const postSnap = await getDoc(doc(db, "posts", postId));
+        if (postSnap.exists()) {
+            setCheatPostData({ id: postSnap.id, ...postSnap.data() });
+            toast.success("Post linked!");
+        } else toast.error("Post not found.");
+    } catch (e: any) { toast.error("Link error"); } finally { setCheatLoading(false); }
+  };
+
+  const handleForgeEngagement = async () => {
+    if (!cheatPostData) return;
+    setCheatLoading(true);
+    const toastId = toast.loading("Forging community engagement...");
+    try {
+        const postRef = doc(db, "posts", cheatPostData.id);
+        const updates: any = {};
+        
+        // 1. Array-based metrics (Likes/Views)
+        const likesToAdd = parseInt(cheatMetrics.likes);
+        if (likesToAdd > 0) {
+            const dummies = Array(likesToAdd).fill(0).map(() => `bot_${Math.random().toString(36).slice(2)}`);
+            updates.likedBy = arrayUnion(...dummies);
+        }
+        
+        const viewsToAdd = parseInt(cheatMetrics.views);
+        if (viewsToAdd > 0) {
+            const dummies = Array(viewsToAdd).fill(0).map(() => `bot_view_${Math.random().toString(36).slice(2)}`);
+            updates.viewedBy = arrayUnion(...dummies);
+        }
+
+        // 2. Incremental metrics
+        if (parseInt(cheatMetrics.echoes) !== 0) updates.echoesCount = increment(parseInt(cheatMetrics.echoes));
+        if (parseInt(cheatMetrics.shares) !== 0) updates.shares = increment(parseInt(cheatMetrics.shares));
+        
+        // 3. Gift Forge
+        const giftsToAdd = parseInt(cheatMetrics.gifts);
+        if (giftsToAdd > 0) {
+            updates[`receivedGifts.${selectedCheatGift}`] = increment(giftsToAdd);
+        }
+
+        // 4. Bot Comments Forge
+        const commentsToAdd = parseInt(botCommentCount);
+        if (commentsToAdd > 0) {
+            const commentsRef = collection(db, "posts", cheatPostData.id, "comments");
+            for (let i = 0; i < commentsToAdd; i++) {
+                const name = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
+                await addDoc(commentsRef, {
+                    userId: `bot_${Math.random().toString(36).slice(2)}`,
+                    userName: name,
+                    userNickname: name.toLowerCase() + Math.floor(Math.random() * 999),
+                    userAvatar: name[0],
+                    content: BOT_COMMENTS[Math.floor(Math.random() * BOT_COMMENTS.length)],
+                    timestamp: serverTimestamp(),
+                    likedBy: [],
+                    replies: 0,
+                    isVerified: Math.random() > 0.8
+                });
+            }
+            updates.comments = increment(commentsToAdd);
+        }
+
+        await updateDoc(postRef, updates);
+        
+        // Refresh
+        const updatedSnap = await getDoc(postRef);
+        setCheatPostData({ id: updatedSnap.id, ...updatedSnap.data() });
+        setCheatMetrics({ likes: '0', echoes: '0', shares: '0', views: '0', gifts: '0' });
+        setBotCommentCount('0');
+        toast.success("Engagement forged successfully!", { id: toastId });
+    } catch (e) {
+        toast.error("Forge failed", { id: toastId });
+    } finally {
+        setCheatLoading(false);
+    }
+  };
+
+  const updatePostMetric = async (field: string, value: number) => {
+    if (!cheatPostData || value <= 0) return;
+    const toastId = toast.loading(`Updating ${field}...`);
+    try {
+        const postRef = doc(db, "posts", cheatPostData.id);
+        let updateValue: any;
+        const updates: any = {};
+        
+        if (field === 'likedBy' || field === 'viewedBy') {
+            const prefix = field === 'likedBy' ? 'bot_' : 'bot_view_';
+            const dummies = Array(value).fill(0).map(() => `${prefix}${Math.random().toString(36).slice(2)}`);
+            updates[field] = arrayUnion(...dummies);
+        } else if (field === 'comments') {
+            const commentsRef = collection(db, "posts", cheatPostData.id, "comments");
+            const batch = writeBatch(db);
+            for (let i = 0; i < value; i++) {
+                const name = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)];
+                const newCommentRef = doc(commentsRef);
+                batch.set(newCommentRef, {
+                    userId: `bot_${Math.random().toString(36).slice(2)}`,
+                    userName: name,
+                    userNickname: name.toLowerCase() + Math.floor(Math.random() * 999),
+                    userAvatar: name[0],
+                    content: BOT_COMMENTS[Math.floor(Math.random() * BOT_COMMENTS.length)],
+                    timestamp: serverTimestamp(),
+                    likedBy: [],
+                    replies: 0,
+                    isVerified: Math.random() > 0.8
+                });
+            }
+            await batch.commit();
+            updates.comments = increment(value);
+        } else {
+            updates[field] = increment(value);
+        }
+
+        await updateDoc(postRef, updates);
+        
+        // Refresh local state
+        const updatedSnap = await getDoc(postRef);
+        setCheatPostData({ id: updatedSnap.id, ...updatedSnap.data() });
+        toast.success("Sync complete", { id: toastId });
+    } catch (e) {
+        console.error("Update failed:", e);
+        toast.error("Update failed", { id: toastId });
+    }
+  };
+
   const handleSaveContent = async () => { 
     setLoading(true);
     const toastId = toast.loading("Syncing ecosystem changes...");
@@ -491,6 +649,7 @@ export default function AdminDashboard({ user, onTabChange, onUserClick }: Admin
                         <TabsTrigger value="promo_wheel" className="data-[state=active]:bg-pink-600 px-6 py-2.5 text-[10px] font-black uppercase text-zinc-400 hover:text-white data-[state=active]:text-white">Promo Wheel</TabsTrigger>
                         <TabsTrigger value="hero" className="data-[state=active]:bg-pink-600 px-6 py-2.5 text-[10px] font-black uppercase text-zinc-400 hover:text-white data-[state=active]:text-white">Hero</TabsTrigger>
                         <TabsTrigger value="content" className="data-[state=active]:bg-pink-600 px-6 py-2.5 text-[10px] font-black uppercase text-zinc-400 hover:text-white data-[state=active]:text-white">Content</TabsTrigger>
+                        <TabsTrigger value="cheat_sheet" className="data-[state=active]:bg-pink-600 px-6 py-2.5 text-[10px] font-black uppercase text-zinc-400 hover:text-white data-[state=active]:text-white italic">Cheat Sheet ⚡</TabsTrigger>
                     </TabsList>
                 </div>
 
@@ -1202,6 +1361,145 @@ export default function AdminDashboard({ user, onTabChange, onUserClick }: Admin
                             >
                                 Launch Visual Content Forge
                             </Button>
+                        </div>
+                    </Card>
+                </TabsContent>
+
+                <TabsContent value="cheat_sheet">
+                    <Card className="bg-zinc-950 border-white/10 p-6 md:p-12 shadow-2xl rounded-3xl">
+                        <div className="max-w-3xl mx-auto space-y-12">
+                            <div className="text-center space-y-4">
+                                <div className="w-20 h-20 bg-pink-600/10 rounded-[2rem] flex items-center justify-center mx-auto text-pink-500 border border-pink-500/20">
+                                    <Repeat className="w-10 h-10" />
+                                </div>
+                                <h2 className="text-4xl font-black italic uppercase tracking-tighter">Engagement Forge</h2>
+                                <p className="text-xs text-zinc-500 font-black uppercase tracking-[0.3em]">Direct Engagement Manipulation ⚡</p>
+                            </div>
+
+                            <div className="space-y-4">
+                                <Label className="text-[10px] font-black uppercase text-zinc-500 ml-1">Paste Post Share Link</Label>
+                                <div className="flex gap-3">
+                                    <Input 
+                                        placeholder="https://studentpreneur.site/app/feed?post=..." 
+                                        value={cheatPostLink}
+                                        onChange={(e) => setCheatPostLink(e.target.value)}
+                                        className="bg-black h-14 rounded-2xl border-white/10 font-mono text-xs px-6 text-white"
+                                    />
+                                    <Button 
+                                        onClick={fetchPostByLink} 
+                                        disabled={cheatLoading || !cheatPostLink}
+                                        className="h-14 px-8 bg-white text-black hover:bg-zinc-200 font-black uppercase rounded-2xl transition-all active:scale-95"
+                                    >
+                                        {cheatLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Search className="w-5 h-5" />}
+                                    </Button>
+                                </div>
+                            </div>
+
+                            {cheatPostData && (
+                                <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="space-y-8 p-8 bg-white/5 rounded-[2.5rem] border border-white/10 shadow-inner">
+                                    <div className="flex items-center gap-4 border-b border-white/5 pb-6">
+                                        <div className="w-14 h-14 rounded-2xl bg-zinc-900 border border-white/10 flex items-center justify-center overflow-hidden">
+                                            {cheatPostData.userAvatar ? <img src={cheatPostData.userAvatar} className="w-full h-full object-cover" /> : <UserCircle className="w-6 h-6 text-zinc-700" />}
+                                        </div>
+                                        <div>
+                                            <p className="font-black text-white uppercase italic tracking-tight">@{cheatPostData.userNickname || 'builder'}</p>
+                                            <p className="text-[10px] text-zinc-500 font-bold uppercase truncate max-w-[300px]">{cheatPostData.content?.substring(0, 60)}...</p>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                        {[
+                                            { label: 'Fake Likes', field: 'likedBy', icon: <Heart className="w-4 h-4" />, count: cheatPostData.likedBy?.length || 0, color: 'text-pink-500' },
+                                            { label: 'Total Echoes', field: 'echoesCount', icon: <Repeat className="w-4 h-4" />, count: cheatPostData.echoesCount || 0, color: 'text-purple-500' },
+                                            { label: 'Total Shares', field: 'shares', icon: <Share2 className="w-4 h-4" />, count: cheatPostData.shares || 0, color: 'text-emerald-500' },
+                                            { label: 'Fake Views', field: 'viewedBy', icon: <Eye className="w-4 h-4" />, count: cheatPostData.viewedBy?.length || 0, color: 'text-blue-500' },
+                                            { label: 'Bot Comments', field: 'comments', icon: <MessageCircle className="w-4 h-4" />, count: cheatPostData.comments || 0, color: 'text-orange-500' }
+                                        ].map((m) => (
+                                            <div key={m.field} className="bg-black/40 p-6 rounded-[2rem] border border-white/5 space-y-4 shadow-xl">
+                                                <div className="flex justify-between items-start">
+                                                    <div className="flex items-center gap-2">
+                                                        <span className={m.color}>{m.icon}</span>
+                                                        <span className="text-[10px] font-black uppercase text-zinc-500 tracking-widest">{m.label}</span>
+                                                    </div>
+                                                    <div className="text-xl font-black text-white">{formatCount(m.count)}</div>
+                                                </div>
+                                                <div className="space-y-3">
+                                                    <Input 
+                                                        type="number"
+                                                        placeholder="Enter amount to add..." 
+                                                        value={cheatInputs[m.field]}
+                                                        onChange={(e) => setCheatInputs({...cheatInputs, [m.field]: e.target.value})}
+                                                        className="bg-black/40 h-12 rounded-xl border-white/5 font-black text-center text-lg text-white"
+                                                    />
+                                                    <Button 
+                                                        onClick={() => {
+                                                            const val = parseInt(cheatInputs[m.field]);
+                                                            if (val > 0) {
+                                                                updatePostMetric(m.field, val);
+                                                                setCheatInputs({...cheatInputs, [m.field]: '0'});
+                                                            }
+                                                        }} 
+                                                        disabled={cheatLoading || parseInt(cheatInputs[m.field]) <= 0}
+                                                        className="w-full h-12 bg-white text-black hover:bg-zinc-200 font-black uppercase rounded-xl transition-all active:scale-95"
+                                                    >
+                                                        Forge {m.label.split(' ')[1] || m.label}
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        ))}
+
+                                        {/* Gift Manipulation */}
+                                        <div className="bg-black/40 p-6 rounded-[2rem] border border-white/5 space-y-4 shadow-xl">
+                                            <div className="flex justify-between items-start">
+                                                <div className="flex items-center gap-2">
+                                                    <Gift className="w-4 h-4 text-pink-400" />
+                                                    <span className="text-[10px] font-black uppercase text-zinc-500 tracking-widest">Ecosystem Gifts</span>
+                                                </div>
+                                            </div>
+                                            <div className="space-y-3">
+                                                <Select value={selectedCheatGift} onValueChange={setSelectedCheatGift}>
+                                                    <SelectTrigger className="bg-black/40 border-white/5 h-12 rounded-xl text-white font-black uppercase">
+                                                        <SelectValue placeholder="Select Gift" />
+                                                    </SelectTrigger>
+                                                    <SelectContent className="bg-zinc-900 border-white/10 text-white">
+                                                        {GIFTS.map(g => (
+                                                            <SelectItem key={g.id} value={g.id} className="font-black uppercase">
+                                                                <span className="mr-2">{g.icon}</span> {g.name} ({cheatPostData.receivedGifts?.[g.id] || 0})
+                                                            </SelectItem>
+                                                        ))}
+                                                    </SelectContent>
+                                                </Select>
+                                                <Input 
+                                                    type="number"
+                                                    placeholder="Qty..." 
+                                                    value={cheatInputs.gifts}
+                                                    onChange={(e) => setCheatInputs({...cheatInputs, gifts: e.target.value})}
+                                                    className="bg-black/40 h-12 rounded-xl border-white/5 font-black text-center text-lg text-white"
+                                                />
+                                                <Button 
+                                                    onClick={() => {
+                                                        const val = parseInt(cheatInputs.gifts);
+                                                        if (val > 0) {
+                                                            updatePostMetric(`receivedGifts.${selectedCheatGift}`, val);
+                                                            setCheatInputs({...cheatInputs, gifts: '0'});
+                                                        }
+                                                    }} 
+                                                    disabled={cheatLoading || parseInt(cheatInputs.gifts) <= 0}
+                                                    className="w-full h-12 bg-pink-600 text-white hover:bg-pink-500 font-black uppercase rounded-xl transition-all active:scale-95"
+                                                >
+                                                    Inject {GIFTS.find(g => g.id === selectedCheatGift)?.name}
+                                                </Button>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div className="pt-6 border-t border-white/5 text-center">
+                                        <p className="text-[9px] text-zinc-600 font-bold uppercase italic tracking-widest">
+                                            Warning: Changes made here update global counts instantly across the ecosystem.
+                                        </p>
+                                    </div>
+                                </motion.div>
+                            )}
                         </div>
                     </Card>
                 </TabsContent>

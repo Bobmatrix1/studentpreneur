@@ -156,6 +156,8 @@ export default function Wallet({ user }: WalletProps) {
   const [isTransferOpen, setIsTransferOpen] = useState(false);
   const [bankSearch, setBankSearch] = useState('');
   const [showBankList, setShowBankList] = useState(false);
+  const [activitySearch, setActivitySearch] = useState('');
+  const [visibleCount, setVisibleCount] = useState(5);
   
   // Form States
   const [bankDetails, setBankDetails] = useState({ bankName: '', accountNumber: '', accountName: '' });
@@ -167,6 +169,48 @@ export default function Wallet({ user }: WalletProps) {
   const [searching, setSearching] = useState(false);
 
   const bankDropdownRef = useRef<HTMLDivElement>(null);
+
+  const handleSearchChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setActivitySearch(e.target.value);
+    setVisibleCount(5);
+  };
+
+  const filteredTransactions = transactions.filter(tx => {
+    if (!activitySearch.trim()) return true;
+    const query = activitySearch.toLowerCase();
+    
+    const typeStr = (tx.type || '').toLowerCase();
+    const toUserStr = (tx.toUser || '').toLowerCase();
+    const fromUserStr = (tx.fromUser || '').toLowerCase();
+    const giftIdStr = (tx.giftId || '').toLowerCase();
+    const recipientNicknameStr = (tx.recipientNickname || '').toLowerCase();
+    const senderNicknameStr = (tx.senderNickname || '').toLowerCase();
+    const senderNameStr = (tx.senderName || '').toLowerCase();
+    const prizeLabelStr = (tx.prize?.label || '').toLowerCase();
+    const amountStr = String(tx.amount || tx.prize?.value || '').toLowerCase();
+    const statusStr = (tx.status || '').toLowerCase();
+
+    let displayTitle = '';
+    if (tx.type === 'transfer_out') displayTitle = `sent to ${tx.toUser}`;
+    else if (tx.type === 'transfer_in') displayTitle = `received from ${tx.fromUser}`;
+    else if (tx.type === 'gift_sent') displayTitle = `gifted ${tx.giftId} to @${tx.recipientNickname || 'builder'}`;
+    else if (tx.type === 'gift_received') displayTitle = `received ${tx.giftId} from @${tx.senderNickname || tx.senderName || 'user'}`;
+    else if (tx.type === 'win' && tx.prize?.label?.toLowerCase().includes('power')) displayTitle = `tokens from power`;
+    else displayTitle = tx.prize?.label || tx.type || '';
+    displayTitle = displayTitle.toLowerCase();
+
+    return typeStr.includes(query) ||
+           toUserStr.includes(query) ||
+           fromUserStr.includes(query) ||
+           giftIdStr.includes(query) ||
+           recipientNicknameStr.includes(query) ||
+           senderNicknameStr.includes(query) ||
+           senderNameStr.includes(query) ||
+           prizeLabelStr.includes(query) ||
+           amountStr.includes(query) ||
+           statusStr.includes(query) ||
+           displayTitle.includes(query);
+  });
 
   // Clear Transfer Form on Close
   useEffect(() => {
@@ -508,8 +552,20 @@ export default function Wallet({ user }: WalletProps) {
                 </button>
             </div>
 
+            {/* Filter Search Input */}
+            <div className="relative px-2">
+                <Input
+                    type="text"
+                    value={activitySearch}
+                    onChange={handleSearchChange}
+                    placeholder="Search recent activity..."
+                    className="bg-zinc-900/50 border-white/5 h-10 pl-10 rounded-xl text-xs font-bold text-white placeholder-gray-500 focus:border-emerald-500/50"
+                />
+                <Lucide.Search className="absolute left-5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+            </div>
+
             <div className="space-y-3">
-                {transactions.map((tx, idx) => {
+                {filteredTransactions.slice(0, visibleCount).map((tx, idx) => {
                     const isCredit = tx.type === 'win' || tx.type === 'transfer_in' || tx.type === 'reward' || tx.type === 'gift_received';
                     return (
                         <motion.div
@@ -554,10 +610,37 @@ export default function Wallet({ user }: WalletProps) {
                     );
                 })}
 
-                {transactions.length === 0 && (
+                {filteredTransactions.length === 0 && (
                     <div className="text-center py-12 border-2 border-dashed border-white/5 rounded-3xl">
                         <Lucide.WalletIcon className="w-10 h-10 text-gray-800 mx-auto mb-3" />
-                        <p className="text-gray-600 text-[10px] font-black uppercase tracking-[0.2em]">No history found</p>
+                        <p className="text-gray-600 text-[10px] font-black uppercase tracking-[0.2em]">
+                            {transactions.length === 0 ? "No history found" : "No matching transactions"}
+                        </p>
+                    </div>
+                )}
+
+                {/* Drop Down Pagination: Load More / Load Less */}
+                {filteredTransactions.length > 5 && (
+                    <div className="flex justify-center pt-2">
+                        {visibleCount < filteredTransactions.length ? (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setVisibleCount(prev => Math.min(prev + 5, filteredTransactions.length))}
+                                className="text-xs font-black text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/5 flex items-center gap-1 uppercase tracking-widest"
+                            >
+                                Load More <Lucide.ChevronDown className="w-3.5 h-3.5" />
+                            </Button>
+                        ) : (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setVisibleCount(5)}
+                                className="text-xs font-black text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/5 flex items-center gap-1 uppercase tracking-widest"
+                            >
+                                Load Less <Lucide.ChevronUp className="w-3.5 h-3.5" />
+                            </Button>
+                        )}
                     </div>
                 )}
             </div>

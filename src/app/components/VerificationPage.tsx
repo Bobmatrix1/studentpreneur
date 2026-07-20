@@ -10,6 +10,7 @@ import { db } from '../../utils/firebase';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from './ui/utils';
+import { uploadToCloudflare } from '../../utils/upload';
 
 export default function VerificationPage({ user }: { user: any }) {
   const [loading, setLoading] = useState(false);
@@ -33,18 +34,7 @@ export default function VerificationPage({ user }: { user: any }) {
       let ninImageUrl = user.ninImageUrl || '';
       
       if (ninFile) {
-        const formData = new FormData();
-        formData.append('file', ninFile);
-        formData.append('upload_preset', 'studentpreneur');
-        
-        const res = await fetch(`https://api.cloudinary.com/v1_1/drivga8nv/image/upload`, {
-          method: 'POST',
-          body: formData
-        });
-        
-        if (!res.ok) throw new Error('Failed to upload identification');
-        const data = await res.json();
-        ninImageUrl = data.secure_url;
+        ninImageUrl = await uploadToCloudflare(ninFile);
       }
 
       await updateDoc(doc(db, "users", user.uid), {

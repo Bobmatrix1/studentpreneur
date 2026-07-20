@@ -25,6 +25,7 @@ import { db } from '../../utils/firebase';
 import { cn, formatCount } from './ui/utils';
 import { toast } from 'sonner';
 import VerifiedBadge from './VerifiedBadge';
+import { uploadToCloudflare } from '../../utils/upload';
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle, DrawerDescription } from './ui/drawer';
 import PostComments from './PostComments';
 import MentionText from './MentionText';
@@ -738,19 +739,15 @@ function MediaCreator({ user, onPostCreated, onClose }: { user: any, onPostCreat
         if (!media) { toast.error("Please select a photo or video first"); return; }
         setLoading(true);
         try {
-            const formData = new FormData();
-            formData.append('file', media);
-            formData.append('upload_preset', 'studentpreneur');
             const resourceType = media.type.startsWith('video') ? 'video' : 'image';
-            const res = await fetch(`https://api.cloudinary.com/v1_1/drivga8nv/${resourceType}/upload`, { method: 'POST', body: formData });
-            const data = await res.json();
+            const mediaUrl = await uploadToCloudflare(media);
             
             const postRef = await addDoc(collection(db, "posts"), {
                 userId: user.uid, 
                 userName: user.name, 
                 userNickname: user.nickname || user.name.replace(/\s+/g, '').toLowerCase(),
                 userAvatar: user.profileUrl || user.name?.[0]?.toUpperCase() || 'U',
-                content, mediaUrl: data.secure_url, mediaType: resourceType, isVerified: user.isVerified || false, 
+                content, mediaUrl, mediaType: resourceType, isVerified: user.isVerified || false, 
                 verificationType: user.verificationType || null, role: user.role || 'student', likedBy: [], 
                 sharedBy: [], viewedBy: [], comments: 0, echoesCount: 0, timestamp: new Date().toISOString()
             });

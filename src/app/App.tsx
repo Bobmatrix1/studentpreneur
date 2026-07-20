@@ -83,7 +83,9 @@ export default function App() {
             const userData = docSnap.data();
             
             if (!userData.role && localStorage.getItem('contestantRef')) {
-               await updateDoc(userDocRef, { role: 'voter' });
+               await updateDoc(userDocRef, { role: 'voter' }).catch((e) => {
+                 console.error("Failed to set initial role:", e);
+               });
             } else {
                setUser({ ...userData, uid: authUser.uid, email: authUser.email || userData.email });
             }

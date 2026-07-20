@@ -1,7 +1,7 @@
-const admin = require('firebase-admin');
-const path = require('path');
+import admin from 'firebase-admin';
+import * as path from 'path';
 
-const serviceAccountPath = path.join(__dirname, '..', 'studentpreneur-ea5be-firebase-adminsdk-fbsvc-6cdb96992b.json');
+const serviceAccountPath = path.join(process.cwd(), 'studentpreneur-ea5be-firebase-adminsdk-fbsvc-6cdb96992b.json');
 
 try {
     admin.initializeApp({
@@ -18,7 +18,7 @@ async function testConnection() {
     console.log('Attempting to read from Firestore...');
     try {
         const collections = await db.listCollections();
-        console.log('Connected! Collections:', collections.map(c => c.id));
+        console.log('Connected! Collections:', collections.map((c: any) => c.id));
     } catch (error) {
         console.error('Connection failed:', error);
     }

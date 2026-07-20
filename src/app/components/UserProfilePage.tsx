@@ -13,6 +13,7 @@ import { Camera, Loader2, Trophy, TrendingUp, Users, Zap, Clock, Star, Share2, C
 import { toast } from 'sonner';
 import VerifiedBadge from './VerifiedBadge';
 import { cn, formatCount } from './ui/utils';
+import { uploadToCloudflare } from '../../utils/upload';
 
 interface UserProfilePageProps {
   user: any;
@@ -135,21 +136,10 @@ export default function UserProfilePage({ user, onUserClick, onBack }: UserProfi
     const toastId = toast.loading("Uploading profile picture...");
 
     try {
-      const data = new FormData();
-      data.append('file', file);
-      data.append('upload_preset', 'studentpreneur');
-      const cloudName = 'drivga8nv';
-      
-      const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
-        method: 'POST',
-        body: data
-      });
-      
-      if (!res.ok) throw new Error('Upload failed');
-      const result = await res.json();
+      const publicUrl = await uploadToCloudflare(file);
       
       await updateDoc(doc(db, "users", user.uid), {
-        profileUrl: result.secure_url
+        profileUrl
       });
       
       toast.success("Profile picture updated!", { id: toastId });

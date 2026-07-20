@@ -141,6 +141,8 @@ export default function PostComments({ postId, user, onClose, onUserClick, highl
     if (!newComment.trim() || submitting) return;
 
     setSubmitting(true);
+    const postRef = doc(db, "posts", postId);
+    
     try {
       const commentData: any = {
         userId: user.uid,
@@ -160,34 +162,36 @@ export default function PostComments({ postId, user, onClose, onUserClick, highl
         commentData.repliedToId = replyTo.userId;
         commentData.repliedToName = replyTo.userName;
       }
-// Check if user has already commented on this post for impact awarding
-const userCommentsQuery = query(
-    collection(db, "posts", postId, "comments"),
-    where("userId", "==", user.uid),
-    limit(1)
-);
-const existingComments = await getDocs(userCommentsQuery);
-const isFirstComment = existingComments.empty;
 
-const docRef = await addDoc(collection(db, "posts", postId, "comments"), commentData);
+      // Check for first comment impact
+      const userCommentsQuery = query(
+          collection(db, "posts", postId, "comments"),
+          where("userId", "==", user.uid),
+          limit(1)
+      );
+      const existingComments = await getDocs(userCommentsQuery);
+      const isFirstComment = existingComments.empty;
 
-// Update post count
-await updateDoc(postRef, { comments: increment(1) });
+      const batch = writeBatch(db);
+      const newCommentRef = doc(collection(db, "posts", postId, "comments"));
+      
+      batch.set(newCommentRef, commentData);
+      batch.update(postRef, { comments: increment(1) });
 
-// Only award impact points if it's their first time commenting on this post
-if (isFirstComment) {
-    await updateDoc(doc(db, "users", user.uid), { 
-        engagementCountWeekly: increment(1),
-        commentsGiven: increment(1)
-    });
-} else {
-    // Still increment weekly count but no extra impact points
-    await updateDoc(doc(db, "users", user.uid), { 
-        engagementCountWeekly: increment(1)
-    });
-}
+      if (isFirstComment) {
+          batch.update(doc(db, "users", user.uid), { 
+              engagementCountWeekly: increment(1),
+              commentsGiven: increment(1)
+          });
+      } else {
+          batch.update(doc(db, "users", user.uid), { 
+              engagementCountWeekly: increment(1)
+          });
+      }
 
-      await handleMentionNotification(newComment.trim(), docRef.id);
+      await batch.commit();
+
+      await handleMentionNotification(newComment.trim(), newCommentRef.id);
 
       const postSnap = await getDoc(postRef);
       if (postSnap.exists() && postSnap.data().userId !== user.uid) {
@@ -206,6 +210,7 @@ if (isFirstComment) {
       setMentionSearch(null);
       setReplyTo(null);
     } catch (error) {
+      console.error("Comment submit error:", error);
       toast.error("Failed to post");
     } finally {
       setSubmitting(false);
@@ -223,12 +228,13 @@ if (isFirstComment) {
   const handleDelete = async (commentId: string) => {
     try {
       const allCommentsQuery = await getDocs(collection(db, "posts", postId, "comments"));
-      const allComments = allCommentsQuery.docs.map(d => ({ id: d.id, ...d.data() }));
+      const allComments: any[] = allCommentsQuery.docs.map(d => ({ id: d.id, ...d.data() }));
+      const batch = writeBatch(db);
       
       const getDescendantIds = (parentId: string): string[] => {
         const children = allComments.filter((c: any) => c.parentId === parentId);
-        let ids = children.map(c => c.id);
-        children.forEach(child => {
+        let ids = children.map((c: any) => c.id);
+        children.forEach((child: any) => {
           ids = [...ids, ...getDescendantIds(child.id)];
         });
         return ids;
@@ -238,24 +244,25 @@ if (isFirstComment) {
       const idsToDelete = [commentId, ...descendantIds];
       
       // Impact logic: if the user deletes their own comment, check if they have any others left on this post
-      const targetComment = allComments.find(c => c.id === commentId);
-      if (targetComment && targetComment.userId === user.uid) {
-          const userRemainingComments = allComments.filter(c => c.userId === user.uid && !idsToDelete.includes(c.id));
+      const targetComment = allComments.find((c: any) => c.id === commentId);
+      const uid = user?.uid;
+      
+      if (targetComment && targetComment.userId && uid && targetComment.userId === uid) {
+          const userRemainingComments = allComments.filter((c: any) => c.userId === uid && !idsToDelete.includes(c.id));
           if (userRemainingComments.length === 0) {
               // Deduct impact points
-              await updateDoc(doc(db, "users", user.uid), {
+              batch.update(doc(db, "users", uid), {
                   engagementCountWeekly: increment(-1),
                   commentsGiven: increment(-1)
               });
           } else {
               // Just decrement weekly count as they still have a "first comment" presence
-              await updateDoc(doc(db, "users", user.uid), {
+              batch.update(doc(db, "users", uid), {
                   engagementCountWeekly: increment(-1)
               });
           }
       }
       
-      const batch = writeBatch(db);
       let deletedCount = 0;
 
       // Only delete comments that either:
@@ -483,14 +490,36 @@ function CommentItem({ comment, user, isReply = false, mainCommentId, onReply, o
             {isLevel2Plus && (
                 <div className="absolute -left-[31px] top-4 w-[31px] h-[1px] bg-zinc-800/20" />
             )}
-            <Avatar className={cn("border border-white/5 cursor-pointer shrink-0 transition-opacity hover:opacity-80 z-10", isReply ? "w-7 h-7" : "w-9 h-9")} onClick={() => onUserClick?.(comment.userId)}>
+            <Avatar 
+                className={cn(
+                    "border border-white/5 shrink-0 transition-opacity z-10", 
+                    !comment.userId?.startsWith('bot_') ? "cursor-pointer hover:opacity-80" : "cursor-default"
+                )} 
+                onClick={() => {
+                    if (!comment.userId?.startsWith('bot_')) {
+                        onUserClick?.(comment.userId);
+                    }
+                }}
+            >
                 <AvatarImage src={comment.userAvatar} />
                 <AvatarFallback className="bg-zinc-800 text-white text-[10px] font-bold">{comment.userName?.charAt(0)}</AvatarFallback>
             </Avatar>
             
             <div className="flex-1 space-y-1 min-w-0">
                 <div className="flex items-center flex-wrap gap-y-1">
-                    <span className="text-[11px] font-black text-gray-500 uppercase cursor-pointer hover:text-white transition-colors" onClick={() => onUserClick?.(comment.userId)}>@{comment.userNickname || comment.userName}</span>
+                    <span 
+                        className={cn(
+                            "text-[11px] font-black text-gray-500 uppercase",
+                            !comment.userId?.startsWith('bot_') && "cursor-pointer hover:text-white transition-colors"
+                        )} 
+                        onClick={() => {
+                            if (!comment.userId?.startsWith('bot_')) {
+                                onUserClick?.(comment.userId);
+                            }
+                        }}
+                    >
+                        @{comment.userNickname || comment.userName}
+                    </span>
                     <VerifiedBadge user={comment} size={10} className="mx-1" />
                     {comment.repliedToName && isLevel2Plus && (
                         <div className="flex items-center">

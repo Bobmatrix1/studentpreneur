@@ -10,8 +10,8 @@ interface MentionTextProps {
   mentionClassName?: string;
 }
 
-export default function MentionText({ text, onUserClick, className, mentionClassName }: MentionTextProps) {
-  const parts = text.split(/(@\w+)/g);
+export default function MentionText({ text = "", onUserClick, className, mentionClassName }: MentionTextProps) {
+  const parts = (text || "").split(/(@\w+)/g);
 
   const handleMentionClick = async (mention: string) => {
     const userName = mention.substring(1).toLowerCase();
@@ -42,12 +42,16 @@ export default function MentionText({ text, onUserClick, className, mentionClass
     <span className={cn("whitespace-pre-wrap", className)}>
       {parts.map((part, i) => {
         if (part.startsWith('@')) {
+          const userName = part.substring(1).toLowerCase();
+          const isBot = userName.startsWith('bot_');
+
           return (
             <span
               key={i}
-              onClick={() => handleMentionClick(part)}
+              onClick={() => !isBot && handleMentionClick(part)}
               className={cn(
-                "text-blue-400 font-bold cursor-pointer hover:underline",
+                "text-blue-400 font-bold",
+                !isBot && "cursor-pointer hover:underline",
                 mentionClassName
               )}
             >
