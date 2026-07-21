@@ -34,3 +34,17 @@ export const uploadToCloudflare = async (file: File | Blob) => {
 
   return publicUrl;
 };
+
+export const deleteFromCloudflare = async (fileUrl: string) => {
+  if (!fileUrl || fileUrl.startsWith('blob:')) return;
+  try {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+    await fetch(`http://${host}:5000/api/delete-file`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileUrl })
+    }).catch(() => {});
+  } catch (e) {
+    console.warn("Could not delete file from cloud storage:", e);
+  }
+};

@@ -57,7 +57,7 @@ export default function LandingPage({ isTab = false }: { isTab?: boolean }) {
   const c = content ? { ...defaultContent, ...content } : defaultContent;
 
   return (
-    <div className={`min-h-screen bg-black text-white font-sans selection:bg-pink-500/30 ${isTab ? 'pt-0' : ''}`}>
+    <div className={`min-h-screen bg-black text-white font-sans selection:bg-pink-500/30 no-scrollbar ${isTab ? 'pt-0' : ''}`}>
       {/* Navigation */}
       {!isTab && (
         <nav className="fixed top-0 w-full z-50 bg-black/60 backdrop-blur-xl border-b border-white/5">

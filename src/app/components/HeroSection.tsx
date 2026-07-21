@@ -7,8 +7,21 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ChevronRight, ChevronLeft, Sparkles } from 'lucide-react';
 import { Button } from './ui/button';
 
+const HERO_SLIDES_CACHE_KEY = 'sp_hero_slides_cache';
+
+const getCachedSlides = () => {
+  try {
+    const cached = localStorage.getItem(HERO_SLIDES_CACHE_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return [];
+};
+
 export default function HeroSection() {
-  const [slides, setSlides] = useState<any[]>([]);
+  const [slides, setSlides] = useState<any[]>(getCachedSlides);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [emblaRef, emblaApi] = useEmblaCarousel({ loop: true }, [Autoplay({ delay: 6000, stopOnInteraction: false })]);
 
@@ -18,28 +31,9 @@ export default function HeroSection() {
         const q = query(collection(db, "hero_content"), where("active", "==", true));
         const snap = await getDocs(q);
         const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        
-        if (data.length === 0) {
-            setSlides([
-                { 
-                    id: '1', 
-                    type: 'image', 
-                    url: 'https://images.unsplash.com/photo-1523240795612-9a054b0db644?ixlib=rb-4.0.3&auto=format&fit=crop&w=1200&q=80', 
-                    link: '/app/contestants', 
-                    title: 'National Pitch Battle', 
-                    subtitle: 'Witness the future of African startups compete for ₦5,000,000.' 
-                },
-                { 
-                    id: '2', 
-                    type: 'image', 
-                    url: 'https://images.unsplash.com/photo-1522202176988-66273c2fd55f?ixlib=rb-4.0.3&auto=format&fit=crop&w=1200&q=80', 
-                    link: '/app/feed', 
-                    title: 'Founder Community', 
-                    subtitle: 'Connect with co-founders and build your startup network today.' 
-                }
-            ]);
-        } else {
-            setSlides(data);
+        if (data.length > 0) {
+          setSlides(data);
+          localStorage.setItem(HERO_SLIDES_CACHE_KEY, JSON.stringify(data));
         }
       } catch (error) {
         console.error("Failed to fetch hero slides", error);
@@ -55,7 +49,18 @@ export default function HeroSection() {
     return () => { emblaApi.off('select', onSelect); };
   }, [emblaApi]);
 
-  if (slides.length === 0) return null;
+  if (slides.length === 0) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 md:px-8 pt-6 pb-6 relative">
+        <div className="overflow-hidden rounded-[2rem] md:rounded-[3rem] border border-white/5 relative bg-zinc-900/40 animate-pulse aspect-[16/10] md:aspect-[21/9] lg:aspect-[21/7] flex items-end p-8">
+          <div className="space-y-3 w-full max-w-lg">
+            <div className="h-8 bg-white/10 rounded-xl w-3/4" />
+            <div className="h-4 bg-white/5 rounded-lg w-1/2" />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 md:px-8 pt-6 pb-6 relative group/hero">
@@ -67,7 +72,14 @@ export default function HeroSection() {
                 {slide.type === 'video' ? (
                   <video src={slide.url} autoPlay muted loop playsInline className="w-full h-full object-cover scale-105" />
                 ) : (
-                  <img src={slide.url} alt="Featured" className="w-full h-full object-cover scale-105 transition-transform duration-10000 hover:scale-110" />
+                  <img 
+                    src={slide.url} 
+                    alt="Featured" 
+                    loading="eager"
+                    // @ts-ignore
+                    fetchpriority="high"
+                    className="w-full h-full object-cover scale-105 transition-transform duration-10000 hover:scale-110" 
+                  />
                 )}
                 
                 {/* Gradient Overlays */}

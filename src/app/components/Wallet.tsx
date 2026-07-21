@@ -144,10 +144,29 @@ function CountUp({ value }: { value: number }) {
 }
 
 export default function Wallet({ user }: WalletProps) {
-  const [walletData, setWalletData] = useState<any>(null);
+  const walletCacheKey = `sp_wallet_data_${user?.uid}`;
+  const txCacheKey = `sp_wallet_tx_${user?.uid}`;
+
+  const getInitialWalletData = () => {
+    try {
+      const cached = localStorage.getItem(walletCacheKey);
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return { balance: 0, withdrawalDetailsSet: false };
+  };
+
+  const getInitialTx = () => {
+    try {
+      const cached = localStorage.getItem(txCacheKey);
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return [];
+  };
+
+  const [walletData, setWalletData] = useState<any>(getInitialWalletData);
   const [userData, setUserData] = useState<any>(user);
-  const [transactions, setTransactions] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [transactions, setTransactions] = useState<any[]>(getInitialTx);
+  const [loading, setLoading] = useState(false);
   
   // UI States
   const [showFullId, setShowFullId] = useState(false);
@@ -247,6 +266,7 @@ export default function Wallet({ user }: WalletProps) {
       if (docSnap.exists()) {
         const data = docSnap.data();
         setWalletData(data);
+        localStorage.setItem(walletCacheKey, JSON.stringify(data));
         setBankDetails({ bankName: data.bankName || '', accountNumber: data.accountNumber || '', accountName: data.accountName || '' });
         setBankSearch(data.bankName || '');
       } else {
@@ -265,6 +285,7 @@ export default function Wallet({ user }: WalletProps) {
     const unsubHistory = onSnapshot(q, (snap) => {
         const newTx = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         setTransactions(newTx);
+        localStorage.setItem(txCacheKey, JSON.stringify(newTx));
     }, (error) => {
         console.error("History Listener Error:", error);
     });
