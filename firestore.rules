@@ -38,7 +38,7 @@ service cloud.firestore {
             (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'isVerified', 'spTokens'])) ||
             
             // Allow initial role selection
-            ((resource.data.role == null || resource.data.role == 'student') && 
+            ((resource.data.role == null || resource.data.role == 'student' || resource.data.role == 'normal') && 
              (request.resource.data.role == 'voter' || request.resource.data.role == 'contestant_pending') &&
              !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isVerified', 'spTokens'])) ||
              
@@ -178,6 +178,10 @@ service cloud.firestore {
     // =========================================================================
     // SYSTEM NODES
     // =========================================================================
+
+    match /statuses/{statusId} {
+      allow read, create, update, delete: if isAuthenticated();
+    }
 
     match /broadcasts/{id} { allow read: if true; allow write: if isAdmin(); }
     match /hero_content/{id} { allow read: if true; allow write: if isAdmin(); }

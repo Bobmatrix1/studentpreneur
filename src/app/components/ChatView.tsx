@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { 
   MessageCircle, Send, Paperclip, Mic, Image as ImageIcon, Video as VideoIcon, 
   File as FileIcon, Search, Users, Shield, Plus, Lock, Unlock, Play, Pause, 
@@ -146,13 +146,52 @@ const formatWhatsAppDateHeader = (timestamp: string) => {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 };
 
-const formatBytes = (bytes: number, decimals = 2) => {
+const formatFileSize = (bytes: number, decimals = 2) => {
   if (!bytes) return '0 Bytes';
   const k = 1024;
   const dm = decimals < 0 ? 0 : decimals;
   const sizes = ['Bytes', 'KB', 'MB', 'GB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+};
+
+const formatBytes = formatFileSize;
+
+const getPhotoCssFilter = (filter: PhotoFilterType | string): string => {
+  switch (filter) {
+    case 'vintage': return 'sepia(60%) contrast(120%)';
+    case 'noir': return 'grayscale(100%) contrast(200%) brightness(80%)';
+    case 'vivid': return 'saturate(220%) contrast(110%)';
+    case 'warm': return 'sepia(40%) saturate(150%) hue-rotate(-20deg)';
+    case 'cool': return 'hue-rotate(190deg) saturate(120%) contrast(105%)';
+    case 'dramatic': return 'contrast(180%) saturate(130%) brightness(90%)';
+    case 'grayscale': return 'grayscale(100%)';
+    case 'sepia': return 'sepia(100%)';
+    case 'emerald': return 'hue-rotate(90deg) saturate(140%)';
+    case 'cyberpunk': return 'hue-rotate(280deg) saturate(250%) contrast(130%)';
+    case 'neon': return 'hue-rotate(180deg) saturate(300%) brightness(110%)';
+    case 'sunset': return 'sepia(70%) hue-rotate(-30deg) saturate(200%)';
+    case 'golden': return 'sepia(50%) saturate(180%) brightness(105%)';
+    default: return 'none';
+  }
+};
+
+const formatRelativeTime = (timestamp?: number | string): string => {
+  if (!timestamp) return '';
+  const ts = typeof timestamp === 'string' ? new Date(timestamp).getTime() : timestamp;
+  if (!ts || isNaN(ts)) return '';
+
+  const now = Date.now();
+  const diffSec = Math.floor((now - ts) / 1000);
+
+  if (diffSec < 45) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} min${diffMin > 1 ? 's' : ''} ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} hr${diffHr > 1 ? 's' : ''} ago`;
+  
+  const d = new Date(ts);
+  return `Yesterday at ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 };
 
 const isSingleEmoji = (text: string): boolean => {
@@ -753,6 +792,35 @@ const formatLastSeen = (lastSeenStr: string) => {
   }
 };
 
+export interface WhatsAppStatusItem {
+  id: string;
+  userId: string;
+  userName: string;
+  userNickname?: string;
+  userAvatar?: string;
+  type: 'image' | 'video' | 'audio' | 'text';
+  mediaUrl?: string;
+  caption?: string;
+  text?: string;
+  bgColor?: string;
+  fontStyle?: string;
+  createdAt: number;
+  expiresAt: number;
+  isViewOnce?: boolean;
+  viewers?: string[];
+  viewerProfiles?: { uid: string; name: string; avatar?: string; viewedAt: number }[];
+}
+
+export interface UserStatusStack {
+  userId: string;
+  userName: string;
+  userNickname?: string;
+  userAvatar?: string;
+  items: WhatsAppStatusItem[];
+  hasUnviewed: boolean;
+  latestTime: number;
+}
+
 const formatVNTime = (sec: number) => {
   const mins = Math.floor(sec / 60);
   const secs = sec % 60;
@@ -764,10 +832,286 @@ const isAudioMessage = (content: string) => {
   return content.includes('Voice message') || content === 'Sent a audio' || content.includes('🎙️');
 };
 
-const getAudioDurationString = (content: string) => {
-  if (!content) return '';
-  const match = content.match(/\(([^)]+)\)/);
-  return match ? match[1] : '';
+const StatusAudioWaveformPlayer = ({ 
+  audioUrl, 
+  onReRecord,
+  isActive = true,
+  caption,
+  onEnded,
+  onProgress
+}: { 
+  audioUrl: string; 
+  onReRecord?: () => void;
+  isActive?: boolean;
+  caption?: string;
+  onEnded?: () => void;
+  onProgress?: (pct: number) => void;
+}) => {
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [currentTime, setCurrentTime] = useState<number>(0);
+  const [duration, setDuration] = useState<number>(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const onProgressRef = useRef(onProgress);
+
+  useEffect(() => {
+    onProgressRef.current = onProgress;
+  }, [onProgress]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    let animId: number;
+    const updateProgress = () => {
+      if (audio && audio.duration && isFinite(audio.duration)) {
+        setCurrentTime(audio.currentTime);
+        if (onProgressRef.current && isActive) {
+          onProgressRef.current(Math.min(100, (audio.currentTime / audio.duration) * 100));
+        }
+      }
+      animId = requestAnimationFrame(updateProgress);
+    };
+
+    if (isActive) {
+      audio.currentTime = 0;
+      setCurrentTime(0);
+      const playPromise = audio.play();
+      if (playPromise !== undefined) {
+        playPromise.then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+      }
+      animId = requestAnimationFrame(updateProgress);
+    } else {
+      audio.pause();
+      audio.currentTime = 0;
+      setCurrentTime(0);
+      setIsPlaying(false);
+    }
+
+    return () => {
+      if (animId) cancelAnimationFrame(animId);
+    };
+  }, [isActive, audioUrl]);
+
+  const togglePlay = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (isPlaying) {
+      audio.pause();
+      setIsPlaying(false);
+    } else {
+      audio.play().then(() => setIsPlaying(true)).catch(console.error);
+    }
+  };
+
+  const handleTimeUpdate = () => {
+    if (!isActive) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+    setCurrentTime(audio.currentTime);
+    if (audio.duration && isFinite(audio.duration) && onProgress) {
+      onProgress(Math.min(100, (audio.currentTime / audio.duration) * 100));
+    }
+  };
+
+  const handleLoadedMetadata = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    setDuration(audio.duration || 0);
+  };
+
+  const handleAudioEnded = () => {
+    setIsPlaying(false);
+    setCurrentTime(0);
+    if (onEnded) onEnded();
+  };
+
+  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    const newTime = Number(e.target.value);
+    audio.currentTime = newTime;
+    setCurrentTime(newTime);
+  };
+
+  const formatTime = (sec: number) => {
+    const mins = Math.floor(sec / 60);
+    const secs = Math.floor(sec % 60);
+    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  };
+
+  const progressPercent = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+
+  return (
+    <div className="w-full p-4 bg-gradient-to-br from-pink-950/60 via-purple-950/60 to-zinc-900 border border-pink-500/30 rounded-3xl space-y-3 shadow-2xl backdrop-blur-md">
+      <audio
+        ref={audioRef}
+        src={audioUrl}
+        onTimeUpdate={handleTimeUpdate}
+        onLoadedMetadata={handleLoadedMetadata}
+        onEnded={handleAudioEnded}
+      />
+
+      <div className="flex items-center gap-3">
+        {/* WhatsApp Circular Gradient Play/Pause Button */}
+        <button
+          type="button"
+          onClick={togglePlay}
+          className="w-12 h-12 rounded-full bg-gradient-to-r from-pink-600 to-rose-600 text-white flex items-center justify-center shadow-lg shadow-pink-600/40 hover:scale-105 active:scale-95 transition-all shrink-0 cursor-pointer"
+        >
+          {isPlaying ? (
+            <Pause className="w-5 h-5 fill-white text-white" />
+          ) : (
+            <Play className="w-5 h-5 fill-white text-white ml-0.5" />
+          )}
+        </button>
+
+        {/* WhatsApp Voice Note Waveform Bar & Progress */}
+        <div className="flex-1 space-y-1 min-w-0">
+          <div className="relative flex items-center gap-[2px] h-8 overflow-hidden py-1">
+            {/* Waveform Bars */}
+            {[...Array(32)].map((_, i) => {
+              const barPercent = (i / 31) * 100;
+              const isPlayed = progressPercent >= barPercent || (currentTime >= duration && duration > 0);
+              const heights = [30, 55, 80, 40, 70, 95, 35, 85, 60, 90, 45, 75, 40, 85, 55, 95, 35, 65, 80, 45, 90, 60, 75, 35, 65, 85, 45, 95, 50, 80, 40, 70];
+              const heightPct = heights[i % heights.length];
+
+              return (
+                <div
+                  key={i}
+                  className={`flex-1 rounded-full transition-all duration-75 ${
+                    isPlayed 
+                      ? 'bg-gradient-to-t from-pink-600 to-rose-400 shadow-sm shadow-pink-500/60' 
+                      : 'bg-white/20'
+                  }`}
+                  style={{ height: `${heightPct}%` }}
+                />
+              );
+            })}
+
+            {/* Glowing Playhead Handle Indicator */}
+            {duration > 0 && (
+              <div 
+                className="absolute top-1/2 -translate-y-1/2 w-2.5 h-4 rounded-full bg-white shadow-lg shadow-pink-500/80 pointer-events-none transition-all duration-75 z-10 border border-pink-500"
+                style={{ left: `calc(${Math.min(98, Math.max(0, progressPercent))}% - 5px)` }}
+              />
+            )}
+
+            <input
+              type="range"
+              min={0}
+              max={duration || 1}
+              step={0.01}
+              value={currentTime}
+              onChange={handleSeek}
+              className="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-20"
+            />
+          </div>
+
+          <div className="flex items-center justify-between text-[11px] font-bold text-zinc-300">
+            <span>{formatTime(currentTime)}</span>
+            <span>{formatTime(duration)}</span>
+          </div>
+        </div>
+      </div>
+
+      {caption && (
+        <p className="text-xs text-zinc-200 font-medium text-center pt-1 border-t border-white/10">{caption}</p>
+      )}
+
+      {onReRecord && (
+        <div className="flex items-center justify-between pt-1 border-t border-white/10">
+          <span className="text-[11px] font-bold text-pink-400 flex items-center gap-1">
+            <Mic className="w-3.5 h-3.5" />
+            Voice Note Preview
+          </span>
+          <button
+            type="button"
+            onClick={onReRecord}
+            className="text-xs font-bold text-red-400 hover:text-red-300 hover:underline flex items-center gap-1 transition-all"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Re-record</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const StatusVideoPlayer = ({ 
+  src, 
+  isActive, 
+  caption,
+  onEnded,
+  onProgress
+}: { 
+  src?: string; 
+  isActive: boolean; 
+  caption?: string;
+  onEnded?: () => void;
+  onProgress?: (pct: number) => void;
+}) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const animFrameRef = useRef<number | null>(null);
+  const onProgressRef = useRef(onProgress);
+
+  useEffect(() => {
+    onProgressRef.current = onProgress;
+  }, [onProgress]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !src) return;
+
+    if (isActive) {
+      video.currentTime = 0;
+      video.muted = false;
+      const playPromise = video.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(() => {
+          video.muted = true;
+          video.play().catch(console.error);
+        });
+      }
+
+      // 60fps requestAnimationFrame progress tracking for silky smooth bar motion
+      const updateProgress = () => {
+        if (video && video.duration && isFinite(video.duration) && onProgressRef.current) {
+          onProgressRef.current(Math.min(100, (video.currentTime / video.duration) * 100));
+        }
+        animFrameRef.current = requestAnimationFrame(updateProgress);
+      };
+      animFrameRef.current = requestAnimationFrame(updateProgress);
+
+    } else {
+      video.pause();
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    }
+
+    return () => {
+      if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+    };
+  }, [isActive, src]);
+
+  if (!src) return null;
+
+  return (
+    <div className="relative w-full h-full flex items-center justify-center bg-black overflow-hidden">
+      <video
+        ref={videoRef}
+        src={src}
+        preload="auto"
+        playsInline
+        onEnded={onEnded}
+        className="w-full h-full object-cover sm:object-contain rounded-none sm:rounded-2xl pointer-events-none"
+      />
+      {caption && (
+        <div className="absolute bottom-6 inset-x-4 p-3 rounded-2xl bg-black/60 backdrop-blur-md text-white text-sm text-center z-20">
+          {caption}
+        </div>
+      )}
+    </div>
+  );
 };
 
 export default function ChatView({ user, onUserClick, preSelectedUserId, onClearSelection }: ChatViewProps) {
@@ -860,6 +1204,20 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
 
   const [showImageEditorModal, setShowImageEditorModal] = useState<boolean>(false);
   const [editingImageUrl, setEditingImageUrl] = useState<string | null>(null);
+  const [isStatusImageEditing, setIsStatusImageEditing] = useState<boolean>(false);
+  const [isApplyingStatusEdits, setIsApplyingStatusEdits] = useState<boolean>(false);
+  const [isCameraTargetStatus, setIsCameraTargetStatus] = useState<boolean>(false);
+  const [isStatusViewOnce, setIsStatusViewOnce] = useState<boolean>(false);
+  const [statusProgress, setStatusProgress] = useState<number>(0);
+  const cameraPreviewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [isCameraPreviewPlaying, setIsCameraPreviewPlaying] = useState<boolean>(true);
+  const [statusFilesList, setStatusFilesList] = useState<{ file: File; previewUrl: string; type: 'image' | 'video'; caption: string; isViewOnce: boolean; filter: PhotoFilterType; rotation: number }[]>([]);
+  const [activeStatusFileIndex, setActiveStatusFileIndex] = useState<number>(0);
+  const [showSendToChatModal, setShowSendToChatModal] = useState<boolean>(false);
+  const [mediaToSendToChat, setMediaToSendToChat] = useState<{ url: string; type: 'image' | 'video' | 'text'; caption?: string } | null>(null);
+  const [sendToChatSelectedIds, setSendToChatSelectedIds] = useState<string[]>([]);
+  const [sendToChatSearchQuery, setSendToChatSearchQuery] = useState<string>('');
+  const [isSendingToChats, setIsSendingToChats] = useState<boolean>(false);
   const [imageRotation, setImageRotation] = useState<number>(0);
   const [imageFitMode, setImageFitMode] = useState<'contain' | 'cover'>('contain');
   const [imageFilter, setImageFilter] = useState<PhotoFilterType>('none');
@@ -882,6 +1240,43 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
   const [showPrivacyModal, setShowPrivacyModal] = useState<boolean>(false);
   const [bugReportText, setBugReportText] = useState<string>('');
   const [suggestionText, setSuggestionText] = useState<string>('');
+
+  // WhatsApp 24h Status Feature States
+  const [allStatuses, setAllStatuses] = useState<WhatsAppStatusItem[]>(() => {
+    try {
+      const cached = localStorage.getItem(`sp_statuses_cache_${user?.uid || 'guest'}`);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        const now = Date.now();
+        return parsed.filter((item: WhatsAppStatusItem) => item.expiresAt > now && (now - item.createdAt < 24 * 60 * 60 * 1000));
+      }
+    } catch (e) {}
+    return [];
+  });
+  const [showCreateStatusModal, setShowCreateStatusModal] = useState<boolean>(false);
+  const [statusCreateType, setStatusCreateType] = useState<'text' | 'image' | 'video' | 'audio'>('text');
+  const [statusText, setStatusText] = useState<string>('');
+  const [statusCaption, setStatusCaption] = useState<string>('');
+  const [statusBgColor, setStatusBgColor] = useState<string>('from-pink-600 via-rose-600 to-purple-800');
+  const [statusFontStyle, setStatusFontStyle] = useState<string>('font-sans');
+  const [activeStatusEditorSection, setActiveStatusEditorSection] = useState<'font' | 'color'>('font');
+  const [statusFile, setStatusFile] = useState<File | null>(null);
+  const [statusFilePreview, setStatusFilePreview] = useState<string>('');
+  const [statusAudioBlob, setStatusAudioBlob] = useState<Blob | null>(null);
+  const [statusAudioUrl, setStatusAudioUrl] = useState<string>('');
+  const [isRecordingStatusAudio, setIsRecordingStatusAudio] = useState<boolean>(false);
+  const [statusAudioTimer, setStatusAudioTimer] = useState<number>(0);
+  const [isPostingStatus, setIsPostingStatus] = useState<boolean>(false);
+  const statusMediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const statusAudioChunksRef = useRef<Blob[]>([]);
+  const statusTimerIntervalRef = useRef<any>(null);
+
+  // Status Viewer States
+  const [activeViewerStack, setActiveViewerStack] = useState<UserStatusStack | null>(null);
+  const [activeStatusIndex, setActiveStatusIndex] = useState<number>(0);
+  const [isStatusPaused, setIsStatusPaused] = useState<boolean>(false);
+  const [showViewersList, setShowViewersList] = useState<boolean>(false);
+  const [statusReplyText, setStatusReplyText] = useState<string>('');
 
   // WhatsApp Privacy Settings State
   const [privacySettings, setPrivacySettings] = useState<{
@@ -994,6 +1389,90 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
   useEffect(() => {
     penSizeRef.current = penSize;
   }, [penSize]);
+
+  const exportEditedPhoto = async (baseImageUrl: string, filter: PhotoFilterType | string, rot: number): Promise<string> => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || img.width || 1280;
+        canvas.height = img.naturalHeight || img.height || 720;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(baseImageUrl);
+
+        ctx.save();
+        if (filter && filter !== 'none') {
+          ctx.filter = getPhotoCssFilter(filter);
+        }
+
+        if (rot % 360 !== 0) {
+          ctx.translate(canvas.width / 2, canvas.height / 2);
+          ctx.rotate((rot * Math.PI) / 180);
+          ctx.drawImage(img, -canvas.width / 2, -canvas.height / 2, canvas.width, canvas.height);
+        } else {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        }
+        ctx.restore();
+
+        if (drawingCanvasRef.current) {
+          ctx.drawImage(drawingCanvasRef.current, 0, 0, canvas.width, canvas.height);
+        }
+
+        if (editorText.trim()) {
+          ctx.save();
+          ctx.fillStyle = editorColor || '#ffffff';
+          ctx.font = `bold ${Math.round(canvas.height * 0.05 * editorTextScale)}px sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+          ctx.shadowBlur = 8;
+          const posX = (editorTextPos.x / 100) * canvas.width;
+          const posY = (editorTextPos.y / 100) * canvas.height;
+          ctx.fillText(editorText, posX, posY);
+          ctx.restore();
+        }
+
+        resolve(canvas.toDataURL('image/jpeg', 0.95));
+      };
+      img.onerror = () => resolve(baseImageUrl);
+      img.src = baseImageUrl;
+    });
+  };
+
+  const resetImageEditorState = () => {
+    setImageRotation(0);
+    setImageFilter('none');
+    setEditorText('');
+    setEditorTextPos({ x: 50, y: 50 });
+    setEditorTextScale(1);
+    setEditorColor('#ffffff');
+    setEditorFont('sans');
+    setIsPenActive(false);
+    setShowTextInput(false);
+    drawingStrokesRef.current = [];
+    currentStrokeRef.current = [];
+    if (drawingCanvasRef.current) {
+      const canvas = drawingCanvasRef.current;
+      const ctx = canvas.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    setEditorHistory([]);
+    setHistoryIndex(-1);
+  };
+
+  const closeImageEditor = () => {
+    setShowImageEditorModal(false);
+    setEditingImageUrl(null);
+    setIsStatusImageEditing(false);
+    resetImageEditorState();
+  };
+
+  const openImageEditor = (url: string, isStatus = false) => {
+    resetImageEditorState();
+    setEditingImageUrl(url);
+    setIsStatusImageEditing(isStatus);
+    setShowImageEditorModal(true);
+  };
 
   const [isEditorViewOnce, setIsEditorViewOnce] = useState<boolean>(false);
   const [editorHistory, setEditorHistory] = useState<EditorSnapshot[]>([]);
@@ -1788,10 +2267,12 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
   };
 
   const closeCameraModal = () => {
+    stopCameraStream();
     setShowCameraModal(false);
     setCapturedMedia(null);
     setMediaCaption('');
-    stopCameraStream();
+    setIsCameraTargetStatus(false);
+    setIsMediaViewOnce(false);
   };
 
   useEffect(() => {
@@ -1871,7 +2352,14 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
 
       if (videoTimerRef.current) clearInterval(videoTimerRef.current);
       videoTimerRef.current = setInterval(() => {
-        setVideoDuration(prev => prev + 1);
+        setVideoDuration(prev => {
+          if (prev >= 59) {
+            stopCameraVideoRecording();
+            toast.info("Maximum 1 minute (60s) video limit reached.");
+            return 60;
+          }
+          return prev + 1;
+        });
       }, 1000);
     } catch (err) {
       console.error("Video recording error:", err);
@@ -1933,6 +2421,55 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
     const caption = mediaCaption.trim();
     try {
       const targetUrl = (blob && blob.size > 0) ? URL.createObjectURL(blob) : mediaUrl;
+
+      // Smart Status Handling: Route live photo/video to status reel
+      if (isCameraTargetStatus) {
+        const fileExtension = type === 'video' ? 'mp4' : 'jpg';
+        const fileMime = type === 'video' ? 'video/mp4' : 'image/jpeg';
+        const file = new File([blob], `status_camera_${Date.now()}.${fileExtension}`, { type: fileMime });
+        
+        const newItem = {
+          file,
+          previewUrl: targetUrl,
+          type: (type === 'video' ? 'video' : 'image') as 'image' | 'video',
+          caption: caption || '',
+          isViewOnce: false,
+          filter: 'none' as PhotoFilterType,
+          rotation: 0
+        };
+
+        setStatusFilesList(prev => {
+          const updated = [...prev, newItem];
+          if (updated.length === 1) {
+            setActiveStatusFileIndex(0);
+            setStatusFile(file);
+            setStatusFilePreview(targetUrl);
+            setStatusCreateType(newItem.type);
+            setStatusCaption(newItem.caption);
+            setIsStatusViewOnce(false);
+            setImageFilter('none');
+          }
+          return updated;
+        });
+
+        closeCameraModal();
+        setIsCameraTargetStatus(false);
+        setShowCreateStatusModal(true);
+        return;
+      }
+
+      // If no active chat is open, open Friends Selection Modal to choose recipient
+      if (!selectedChat) {
+        setForwardMessage({
+          content: caption || (type === 'video' ? '🎥 Video' : '📷 Photo'),
+          mediaType: type,
+          mediaUrl: targetUrl,
+          isViewOnce: isMediaViewOnce
+        });
+        closeCameraModal();
+        return;
+      }
+
       const trimMeta = (type === 'video' && (videoTrim.start > 0 || videoTrim.end < 100)) ? { videoTrim: { start: videoTrim.start, end: videoTrim.end } } : {};
       closeCameraModal();
       setSelectedMessageForAction(null);
@@ -2055,6 +2592,430 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
     });
     return () => unsubRTDB();
   }, []);
+
+  // 3.5 Real-time 24h WhatsApp Status Listener & Automatic Purge Routine
+  useEffect(() => {
+    if (!user?.uid) return;
+
+    // Instant 0ms pre-hydration from localStorage cache
+    try {
+      const cached = localStorage.getItem(`sp_statuses_cache_${user.uid}`);
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        const now = Date.now();
+        const valid = parsed.filter((item: WhatsAppStatusItem) => item.expiresAt > now && (now - item.createdAt < 24 * 60 * 60 * 1000));
+        if (valid.length > 0) setAllStatuses(valid);
+      }
+    } catch (e) {}
+
+    const statusesRef = collection(db, "statuses");
+
+    const unsubStatuses = onSnapshot(statusesRef, async (snapshot) => {
+      const now = Date.now();
+      const items: WhatsAppStatusItem[] = [];
+      const expiredDocs: { id: string; mediaUrl?: string }[] = [];
+
+      snapshot.docs.forEach(docSnap => {
+        const data = docSnap.data() as WhatsAppStatusItem;
+        const statusItem = { id: docSnap.id, ...data };
+        
+        // 24-hour expiration check (expiresAt <= now or older than 24 hours)
+        if (statusItem.expiresAt <= now || (now - statusItem.createdAt >= 24 * 60 * 60 * 1000)) {
+          expiredDocs.push({ id: statusItem.id, mediaUrl: statusItem.mediaUrl });
+        } else {
+          items.push(statusItem);
+        }
+      });
+
+      setAllStatuses(items);
+      try {
+        localStorage.setItem(`sp_statuses_cache_${user.uid}`, JSON.stringify(items));
+      } catch (e) {}
+
+      // AUTO-PURGE EXPIRED STATUSES (Clears from Database & Cloud Storage permanently)
+      if (expiredDocs.length > 0) {
+        for (const expired of expiredDocs) {
+          try {
+            if (expired.mediaUrl) {
+              await deleteFromCloudflare(expired.mediaUrl);
+            }
+            await deleteDoc(doc(db, "statuses", expired.id));
+          } catch (e) {
+            console.warn("Failed auto-purge expired status:", e);
+          }
+        }
+      }
+    });
+
+    return () => unsubStatuses();
+  }, [user?.uid]);
+
+  // 3.6 Eager preloading for 0ms instant story slide transitions
+  useEffect(() => {
+    if (!activeViewerStack) return;
+    activeViewerStack.items.forEach(item => {
+      if (item.type === 'image' && item.mediaUrl) {
+        const img = new Image();
+        img.src = item.mediaUrl;
+      }
+    });
+  }, [activeViewerStack]);
+
+  // Group statuses into user stacks
+  const userStatusStacks = useMemo(() => {
+    const grouped: Record<string, WhatsAppStatusItem[]> = {};
+    allStatuses.forEach(item => {
+      // Hide View Once items that current user has already viewed (unless owner)
+      const isAlreadyViewedOnce = item.isViewOnce && (item.viewers || []).includes(user.uid) && item.userId !== user.uid;
+      if (!isAlreadyViewedOnce) {
+        if (!grouped[item.userId]) grouped[item.userId] = [];
+        grouped[item.userId].push(item);
+      }
+    });
+
+    const stacks: UserStatusStack[] = [];
+
+    Object.entries(grouped).forEach(([uid, items]) => {
+      items.sort((a, b) => a.createdAt - b.createdAt);
+      const latestItem = items[items.length - 1];
+      const hasUnviewed = items.some(i => !(i.viewers || []).includes(user.uid));
+
+      stacks.push({
+        userId: uid,
+        userName: latestItem.userName || 'User',
+        userNickname: latestItem.userNickname,
+        userAvatar: latestItem.userAvatar,
+        items,
+        hasUnviewed,
+        latestTime: latestItem.createdAt
+      });
+    });
+
+    // Sort: My status first, then unviewed updates, then viewed updates
+    stacks.sort((a, b) => {
+      if (a.userId === user.uid) return -1;
+      if (b.userId === user.uid) return 1;
+      if (a.hasUnviewed && !b.hasUnviewed) return -1;
+      if (!a.hasUnviewed && b.hasUnviewed) return 1;
+      return b.latestTime - a.latestTime;
+    });
+
+    return stacks;
+  }, [allStatuses, user.uid]);
+
+  const myStatusStack = userStatusStacks.find(s => s.userId === user.uid);
+  const otherStatusStacks = userStatusStacks.filter(s => s.userId !== user.uid);
+
+  // Synchronously reset progress before browser paint on slide transition
+  useLayoutEffect(() => {
+    setStatusProgress(0);
+  }, [activeStatusIndex, activeViewerStack?.userId]);
+
+  // Status Viewer Slide Auto-advance Timer & Mark Viewed
+  useEffect(() => {
+    if (!activeViewerStack) return;
+
+    const currentItem = activeViewerStack.items[activeStatusIndex];
+    if (currentItem) {
+      markStatusViewed(currentItem);
+    }
+
+    if (isStatusPaused) return;
+
+    // For Text and Image statuses, run a 60fps 5-second progress bar timer
+    if (currentItem && (currentItem.type === 'text' || currentItem.type === 'image')) {
+      const duration = 5000;
+      const intervalMs = 16;
+      const step = (intervalMs / duration) * 100;
+
+      const timer = setInterval(() => {
+        if (isStatusPaused) return;
+        setStatusProgress(prev => {
+          if (prev + step >= 100) {
+            clearInterval(timer);
+            setStatusProgress(0);
+            if (activeStatusIndex < activeViewerStack.items.length - 1) {
+              setActiveStatusIndex(i => i + 1);
+            } else {
+              const currentStackIndex = userStatusStacks.findIndex(s => s.userId === activeViewerStack.userId);
+              if (currentStackIndex !== -1 && currentStackIndex < userStatusStacks.length - 1) {
+                const nextStack = userStatusStacks[currentStackIndex + 1];
+                setActiveViewerStack(nextStack);
+                setActiveStatusIndex(0);
+              } else {
+                setActiveViewerStack(null);
+                setActiveStatusIndex(0);
+              }
+            }
+            return 0;
+          }
+          return prev + step;
+        });
+      }, intervalMs);
+
+      return () => {
+        clearInterval(timer);
+      };
+    }
+  }, [activeViewerStack, activeStatusIndex, isStatusPaused, userStatusStacks]);
+
+  // Audio Recording for Voice Note Status
+  const startStatusAudioRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      statusAudioChunksRef.current = [];
+      setStatusAudioTimer(0);
+
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) statusAudioChunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        const blob = new Blob(statusAudioChunksRef.current, { type: 'audio/webm' });
+        const url = URL.createObjectURL(blob);
+        setStatusAudioBlob(blob);
+        setStatusAudioUrl(url);
+        stream.getTracks().forEach(t => t.stop());
+      };
+
+      recorder.start();
+      statusMediaRecorderRef.current = recorder;
+      setIsRecordingStatusAudio(true);
+
+      statusTimerIntervalRef.current = setInterval(() => {
+        setStatusAudioTimer(prev => prev + 1);
+      }, 1000);
+    } catch (e) {
+      toast.error("Microphone access failed");
+    }
+  };
+
+  const stopStatusAudioRecording = () => {
+    if (statusMediaRecorderRef.current && isRecordingStatusAudio) {
+      statusMediaRecorderRef.current.stop();
+      setIsRecordingStatusAudio(false);
+      if (statusTimerIntervalRef.current) clearInterval(statusTimerIntervalRef.current);
+    }
+  };
+
+  const resetStatusCreationState = () => {
+    setShowCreateStatusModal(false);
+    setStatusText('');
+    setStatusCaption('');
+    setStatusFile(null);
+    setStatusFilePreview('');
+    setStatusAudioBlob(null);
+    setStatusAudioUrl('');
+    setIsRecordingStatusAudio(false);
+    setStatusAudioTimer(0);
+    setIsStatusViewOnce(false);
+    setStatusFilesList([]);
+    setActiveStatusFileIndex(0);
+    setStatusBgColor('from-pink-600 via-rose-600 to-purple-800');
+    setStatusFontStyle('font-sans');
+    setActiveStatusEditorSection('font');
+    setImageFilter('none');
+    setImageRotation(0);
+    setCapturedMedia(null);
+  };
+
+  const handlePostStatus = async () => {
+    setIsPostingStatus(true);
+    try {
+      // Handle Multi-Media Status Reel Batch Upload
+      if (statusFilesList.length > 0) {
+        for (const item of statusFilesList) {
+          let fileToUpload = item.file;
+          if (item.type === 'image' && item.previewUrl) {
+            try {
+              const bakedUrl = await exportEditedPhoto(item.previewUrl, item.filter || 'none', item.rotation || 0);
+              const res = await fetch(bakedUrl);
+              const blob = await res.blob();
+              fileToUpload = new File([blob], `status_photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
+            } catch (e) {}
+          }
+          const uploadedUrl = await uploadToCloudflare(fileToUpload);
+
+          await addDoc(collection(db, "statuses"), {
+            userId: user.uid,
+            userName: currentUserProfile?.name || user.displayName || user.name || 'User',
+            userNickname: currentUserProfile?.nickname || currentUserProfile?.username || '',
+            userAvatar: currentUserProfile?.profileUrl || user.profileUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${user.uid}`,
+            type: item.type,
+            mediaUrl: uploadedUrl || '',
+            caption: (item.caption || '').trim(),
+            text: statusText.trim(),
+            bgColor: statusBgColor,
+            fontStyle: statusFontStyle,
+            isViewOnce: !!item.isViewOnce,
+            createdAt: Date.now(),
+            expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+            viewers: [],
+            viewerProfiles: []
+          });
+        }
+        toast.success(`Posted ${statusFilesList.length} status update${statusFilesList.length === 1 ? '' : 's'}!`);
+        resetStatusCreationState();
+        return;
+      }
+
+      let mediaUrl = '';
+      
+      if (statusCreateType === 'image' || statusCreateType === 'video') {
+        if (!statusFile) {
+          toast.error("Please select a file");
+          setIsPostingStatus(false);
+          return;
+        }
+        
+        let fileToUpload = statusFile;
+        if (statusCreateType === 'image' && statusFilePreview) {
+          try {
+            const bakedUrl = await exportEditedPhoto(statusFilePreview, imageFilter, imageRotation);
+            const res = await fetch(bakedUrl);
+            const blob = await res.blob();
+            fileToUpload = new File([blob], `status_photo_${Date.now()}.jpg`, { type: 'image/jpeg' });
+          } catch (e) {}
+        }
+
+        mediaUrl = await uploadToCloudflare(fileToUpload);
+      } else if (statusCreateType === 'audio') {
+        if (!statusAudioBlob) {
+          toast.error("Please record a voice note");
+          setIsPostingStatus(false);
+          return;
+        }
+        mediaUrl = await uploadToCloudflare(statusAudioBlob);
+      } else if (statusCreateType === 'text') {
+        if (!statusText.trim()) {
+          toast.error("Please type a status message");
+          setIsPostingStatus(false);
+          return;
+        }
+      }
+
+      const now = Date.now();
+      const expiresAt = now + 24 * 60 * 60 * 1000;
+
+      const statusData = {
+        userId: user.uid,
+        userName: currentUserProfile?.name || user.displayName || user.name || 'User',
+        userNickname: currentUserProfile?.nickname || currentUserProfile?.username || '',
+        userAvatar: currentUserProfile?.profileUrl || user.profileUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${user.uid}`,
+        type: statusCreateType,
+        mediaUrl: mediaUrl || '',
+        caption: statusCaption.trim(),
+        text: statusText.trim(),
+        bgColor: statusBgColor,
+        fontStyle: statusFontStyle,
+        isViewOnce: isStatusViewOnce,
+        createdAt: now,
+        expiresAt: expiresAt,
+        viewers: [],
+        viewerProfiles: []
+      };
+
+      await addDoc(collection(db, "statuses"), statusData);
+      toast.success("Status posted! Disappears in 24 hours.");
+      resetStatusCreationState();
+    } catch (err) {
+      console.error("Failed to post status:", err);
+      toast.error("Failed to post status");
+    } finally {
+      setIsPostingStatus(false);
+    }
+  };
+
+  const handleDeleteStatus = async (statusItem: WhatsAppStatusItem) => {
+    if (!window.confirm("Delete this status update? It will be removed for everyone immediately.")) return;
+    try {
+      if (statusItem.mediaUrl) {
+        await deleteFromCloudflare(statusItem.mediaUrl);
+      }
+      await deleteDoc(doc(db, "statuses", statusItem.id));
+      toast.success("Status deleted");
+
+      if (activeViewerStack) {
+        const remaining = activeViewerStack.items.filter(i => i.id !== statusItem.id);
+        if (remaining.length === 0) {
+          setActiveViewerStack(null);
+        } else {
+          setActiveViewerStack({
+            ...activeViewerStack,
+            items: remaining
+          });
+          setActiveStatusIndex(prev => Math.min(prev, remaining.length - 1));
+        }
+      }
+    } catch (e) {
+      console.error("Delete status error:", e);
+      toast.error("Failed to delete status");
+    }
+  };
+
+  const markStatusViewed = async (statusItem: WhatsAppStatusItem) => {
+    if (!user?.uid || !statusItem?.id) return;
+    // DO NOT mark the owner of the status as a viewer of their own status
+    if (statusItem.userId === user.uid) return;
+    if ((statusItem.viewers || []).includes(user.uid)) return;
+
+    try {
+      const statusRef = doc(db, "statuses", statusItem.id);
+      const viewerProfile = {
+        uid: user.uid,
+        name: currentUserProfile?.nickname || currentUserProfile?.username || currentUserProfile?.name || user.name || 'User',
+        avatar: currentUserProfile?.profileUrl || user.profileUrl || '',
+        viewedAt: Date.now()
+      };
+
+      await updateDoc(statusRef, {
+        viewers: arrayUnion(user.uid),
+        viewerProfiles: arrayUnion(viewerProfile)
+      });
+    } catch (e) {
+      console.error("Failed to mark status viewed:", e);
+    }
+  };
+
+  const handleReplyToStatus = async (statusItem: WhatsAppStatusItem, replyMessage: string) => {
+    if (!replyMessage.trim() || !activeViewerStack) return;
+    
+    const targetUserId = activeViewerStack.userId;
+    let chat = chats.find(c => c.type === 'private' && c.members.includes(targetUserId));
+
+    if (!chat) {
+      const newChatRef = await addDoc(collection(db, "chats"), {
+        type: 'private',
+        members: [user.uid, targetUserId],
+        lastMessage: `Replied to status: ${replyMessage}`,
+        updatedAt: serverTimestamp(),
+        unreadCount: { [targetUserId]: 1 }
+      });
+      chat = { id: newChatRef.id, type: 'private', members: [user.uid, targetUserId] };
+    }
+
+    const replyText = `Replying to status (${statusItem.type.toUpperCase()}): "${statusItem.caption || statusItem.text || 'Status'}"\n\n${replyMessage}`;
+
+    await addDoc(collection(db, "chats", chat.id, "messages"), {
+      senderId: user.uid,
+      senderName: currentUserProfile?.nickname || user.name,
+      text: replyText,
+      type: 'text',
+      timestamp: serverTimestamp(),
+      readBy: [user.uid]
+    });
+
+    await updateDoc(doc(db, "chats", chat.id), {
+      lastMessage: replyMessage,
+      lastSenderId: user.uid,
+      updatedAt: serverTimestamp(),
+      [`unreadCount.${targetUserId}`]: increment(1)
+    });
+
+    toast.success("Reply sent to chat!");
+    setStatusReplyText('');
+  };
 
   // 4. Fetch Active chats (where members contains user.uid)
   useEffect(() => {
@@ -2474,23 +3435,32 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
     if (!forwardMessage || targetChatIds.length === 0) return;
 
     try {
+      let permanentMediaUrl = forwardMessage.mediaUrl || '';
+      if (forwardMessage.mediaUrl && (forwardMessage.mediaUrl.startsWith('blob:') || forwardMessage.mediaUrl.startsWith('data:'))) {
+        try {
+          const res = await fetch(forwardMessage.mediaUrl);
+          const blob = await res.blob();
+          permanentMediaUrl = await uploadToCloudflare(blob);
+        } catch (e) {
+          console.error("Cloudflare forward upload error:", e);
+        }
+      }
+
       for (const targetChatId of targetChatIds) {
         const targetChat = chats.find(c => c.id === targetChatId);
         if (!targetChat) continue;
 
         const forwardData = {
+          chatId: targetChatId,
           senderId: user.uid,
-          senderName: user.name,
-          senderAvatar: user.profileUrl || '',
-          content: forwardMessage.content,
+          senderName: currentUserProfile?.name || user.displayName || user.name || 'User',
+          senderPhoto: currentUserProfile?.profileUrl || user.profileUrl || '',
+          content: forwardMessage.content || (forwardMessage.mediaType === 'video' ? '🎥 Video' : '📷 Photo'),
           mediaType: forwardMessage.mediaType || 'text',
-          mediaUrl: forwardMessage.mediaUrl || '',
-          fileName: forwardMessage.fileName || '',
-          fileSize: forwardMessage.fileSize || '',
-          duration: forwardMessage.duration || 0,
+          mediaUrl: permanentMediaUrl,
+          isViewOnce: forwardMessage.isViewOnce || false,
           timestamp: new Date().toISOString(),
-          readBy: [user.uid],
-          isForwarded: true
+          createdAt: serverTimestamp()
         };
 
         await addDoc(collection(db, "chats", targetChatId, "messages"), forwardData);
@@ -2505,21 +3475,18 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
         }
 
         await updateDoc(doc(db, "chats", targetChatId), {
-          lastMessage: {
-            content: forwardMessage.content || `Forwarded ${forwardMessage.mediaType || 'message'}`,
-            timestamp: forwardData.timestamp,
-            senderId: user.uid
-          },
+          lastMessage: forwardData.content,
+          lastMessageTimestamp: forwardData.timestamp,
           ...incrementObj
         });
       }
 
-      toast.success(`Forwarded to ${targetChatIds.length} chat${targetChatIds.length > 1 ? 's' : ''}`);
+      toast.success(`Sent to ${targetChatIds.length} chat${targetChatIds.length > 1 ? 's' : ''}`);
       setForwardMessage(null);
       setSelectedForwardChatIds([]);
     } catch (err) {
       console.error("Forward message error:", err);
-      toast.error("Failed to forward message");
+      toast.error("Failed to send to chat");
     }
   };
 
@@ -3108,9 +4075,88 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
           </div>
         </div>
 
+        {/* WhatsApp Horizontal Status Story Bar */}
+        <div className="p-3 border-b border-white/5 bg-white/[0.02]">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[10px] font-black uppercase tracking-wider text-zinc-400">Status Updates (24h)</span>
+            <button 
+              onClick={() => setShowCreateStatusModal(true)} 
+              className="text-[10px] font-bold text-pink-400 hover:text-pink-300 flex items-center gap-1 uppercase tracking-wider cursor-pointer"
+            >
+              <Plus className="w-3 h-3" /> Add
+            </button>
+          </div>
+
+          <div className="flex items-center gap-3 overflow-x-auto no-scrollbar py-1">
+            {/* My Status Bubble */}
+            <div 
+              onClick={() => {
+                if (myStatusStack && myStatusStack.items.length > 0) {
+                  setActiveViewerStack(myStatusStack);
+                  setActiveStatusIndex(0);
+                } else {
+                  setShowCreateStatusModal(true);
+                }
+              }}
+              className="flex flex-col items-center gap-1 cursor-pointer shrink-0 group"
+            >
+              <div className="relative">
+                <div className={`w-12 h-12 rounded-full transition-all ${
+                  myStatusStack && myStatusStack.items.length > 0
+                    ? (myStatusStack.hasUnviewed
+                        ? 'bg-gradient-to-tr from-pink-500 to-rose-500 p-0.5 shadow-md shadow-pink-500/20'
+                        : 'bg-zinc-600 p-0.5')
+                    : 'p-0'
+                }`}>
+                  <img 
+                    src={currentUserProfile?.profileUrl || user.profileUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${user.uid}`} 
+                    alt="My Status" 
+                    className="w-full h-full rounded-full object-cover bg-zinc-900"
+                  />
+                </div>
+                {(!myStatusStack || myStatusStack.items.length === 0) && (
+                  <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-pink-600 border border-[#111317] flex items-center justify-center text-white">
+                    <Plus className="w-3 h-3 stroke-[3]" />
+                  </div>
+                )}
+              </div>
+              <span className="text-[10px] font-bold text-zinc-300 group-hover:text-white truncate max-w-[56px]">
+                {myStatusStack && myStatusStack.items.length > 0 ? 'My Status' : 'Add Status'}
+              </span>
+            </div>
+
+            {/* Contact Status Bubbles */}
+            {otherStatusStacks.map(stack => (
+              <div 
+                key={stack.userId}
+                onClick={() => {
+                  setActiveViewerStack(stack);
+                  setActiveStatusIndex(0);
+                }}
+                className="flex flex-col items-center gap-1 cursor-pointer shrink-0 group"
+              >
+                <div className={`w-12 h-12 rounded-full p-0.5 transition-all ${
+                  stack.hasUnviewed
+                    ? 'bg-gradient-to-tr from-pink-500 to-rose-500 shadow-lg shadow-pink-500/20 animate-pulse'
+                    : 'bg-zinc-600'
+                }`}>
+                  <img 
+                    src={stack.userAvatar} 
+                    alt={stack.userName} 
+                    className="w-full h-full rounded-full object-cover bg-zinc-900"
+                  />
+                </div>
+                <span className="text-[10px] font-medium text-zinc-400 group-hover:text-zinc-200 truncate max-w-[56px]">
+                  {stack.userNickname || stack.userName.split(' ')[0]}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
         {/* Tabs */}
         <div className="flex px-3 py-2 gap-1 border-b border-white/5 overflow-x-auto select-none no-scrollbar">
-          {(['all', 'friends', 'groups', 'communities'] as const).map(tab => (
+          {(['all', 'friends', 'groups', 'communities', 'status'] as const).map(tab => (
             <button 
               key={tab}
               onClick={() => setActiveTab(tab)}
@@ -3125,9 +4171,150 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
           ))}
         </div>
 
-        {/* Thread List */}
+        {/* Thread List / Dedicated Status View */}
         <div className="flex-1 overflow-y-auto divide-y divide-white/5 no-scrollbar">
-          {loadingChats ? (
+          {activeTab === 'status' ? (
+            <div className="p-4 space-y-6 flex-1 overflow-y-auto no-scrollbar">
+              {/* My Status Section */}
+              <div className="space-y-3">
+                <h3 className="text-[10px] font-black uppercase text-zinc-400 tracking-wider">My Status</h3>
+                
+                <div className="flex items-center justify-between p-3 bg-white/5 border border-white/5 rounded-2xl hover:bg-white/10 transition-all">
+                  <div 
+                    onClick={() => {
+                      if (myStatusStack && myStatusStack.items.length > 0) {
+                        setActiveViewerStack(myStatusStack);
+                        setActiveStatusIndex(0);
+                      } else {
+                        setShowCreateStatusModal(true);
+                      }
+                    }}
+                    className="flex items-center gap-3 cursor-pointer flex-1 min-w-0"
+                  >
+                    <div className="relative">
+                      <div className={`w-12 h-12 rounded-full transition-all ${
+                        myStatusStack && myStatusStack.items.length > 0
+                          ? (myStatusStack.hasUnviewed
+                              ? 'bg-gradient-to-tr from-pink-500 to-rose-500 p-0.5 shadow-md shadow-pink-500/20'
+                              : 'bg-zinc-600 p-0.5')
+                          : 'p-0'
+                      }`}>
+                        <img 
+                          src={currentUserProfile?.profileUrl || user.profileUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${user.uid}`} 
+                          className="w-full h-full rounded-full object-cover bg-zinc-900"
+                        />
+                      </div>
+                      {(!myStatusStack || myStatusStack.items.length === 0) && (
+                        <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-pink-600 border border-[#111317] flex items-center justify-center text-white">
+                          <Plus className="w-3 h-3 stroke-[3]" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-sm text-zinc-100 truncate">My Status</p>
+                      <p className="text-xs text-zinc-400 truncate">
+                        {myStatusStack && myStatusStack.items.length > 0
+                          ? `${myStatusStack.items.length} active update${myStatusStack.items.length > 1 ? 's' : ''} • Disappears in 24h`
+                          : 'Tap to add status update'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Quick Creation Buttons */}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => {
+                        setStatusCreateType('text');
+                        setShowCreateStatusModal(true);
+                      }}
+                      className="p-2 rounded-xl bg-white/5 hover:bg-pink-600 hover:text-white border border-white/5 text-zinc-300 transition-all active:scale-95"
+                      title="Text Status"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        setStatusCreateType('image');
+                        setShowCreateStatusModal(true);
+                      }}
+                      className="p-2 rounded-xl bg-white/5 hover:bg-pink-600 hover:text-white border border-white/5 text-zinc-300 transition-all active:scale-95"
+                      title="Photo / Video Status"
+                    >
+                      <Camera className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Recent Updates (Unviewed) */}
+              <div className="space-y-3">
+                <h3 className="text-[10px] font-black uppercase text-zinc-400 tracking-wider">
+                  Recent Updates ({otherStatusStacks.filter(s => s.hasUnviewed).length})
+                </h3>
+
+                {otherStatusStacks.filter(s => s.hasUnviewed).length === 0 ? (
+                  <p className="text-xs text-zinc-500 italic pl-1">No unviewed status updates</p>
+                ) : (
+                  <div className="space-y-2">
+                    {otherStatusStacks.filter(s => s.hasUnviewed).map(stack => (
+                      <div
+                        key={stack.userId}
+                        onClick={() => {
+                          setActiveViewerStack(stack);
+                          setActiveStatusIndex(0);
+                        }}
+                        className="flex items-center gap-3 p-3 bg-white/5 border border-white/5 rounded-2xl hover:bg-white/10 transition-all cursor-pointer"
+                      >
+                        <div className="w-12 h-12 rounded-full p-0.5 bg-gradient-to-tr from-pink-500 to-rose-500 shadow-md shadow-pink-500/20">
+                          <img src={stack.userAvatar} className="w-full h-full rounded-full object-cover bg-zinc-900" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-bold text-sm text-zinc-100 truncate">
+                            {stack.userNickname || stack.userName}
+                          </p>
+                          <p className="text-xs text-zinc-400">
+                            {formatRelativeTime(stack.latestTime)}
+                          </p>
+                        </div>
+                        <div className="w-2.5 h-2.5 rounded-full bg-pink-500 animate-pulse" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Viewed Updates */}
+              {otherStatusStacks.filter(s => !s.hasUnviewed).length > 0 && (
+                <div className="space-y-3">
+                  <h3 className="text-[10px] font-black uppercase text-zinc-400 tracking-wider">Viewed Updates</h3>
+                  <div className="space-y-2 opacity-75 hover:opacity-100 transition-opacity">
+                    {otherStatusStacks.filter(s => !s.hasUnviewed).map(stack => (
+                      <div
+                        key={stack.userId}
+                        onClick={() => {
+                          setActiveViewerStack(stack);
+                          setActiveStatusIndex(0);
+                        }}
+                        className="flex items-center gap-3 p-3 bg-white/5 border border-white/5 rounded-2xl hover:bg-white/10 transition-all cursor-pointer"
+                      >
+                        <div className="w-12 h-12 rounded-full p-0.5 bg-zinc-600">
+                          <img src={stack.userAvatar} className="w-full h-full rounded-full object-cover bg-zinc-900" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-bold text-sm text-zinc-200 truncate">
+                            {stack.userNickname || stack.userName}
+                          </p>
+                          <p className="text-xs text-zinc-400">
+                            {formatRelativeTime(stack.latestTime)}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : loadingChats ? (
             <div className="p-3 space-y-3">
               {[1, 2, 3, 4, 5].map((i) => (
                 <div key={i} className="flex items-center gap-3 p-2 rounded-xl animate-pulse">
@@ -5508,7 +6695,7 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
 
       {/* Live Camera & WhatsApp-Style Preview Modal */}
       {showCameraModal && (
-        <div className="fixed inset-0 z-[100] bg-black/95 backdrop-blur-2xl flex flex-col items-center justify-between p-3 sm:p-6 animate-in fade-in duration-200 select-none">
+        <div className="fixed inset-0 z-[100002] bg-black/95 backdrop-blur-2xl flex flex-col items-center justify-between p-3 sm:p-6 animate-in fade-in duration-200 select-none">
           {/* Header */}
           <div className="w-full max-w-lg flex items-center justify-between z-20">
             <button 
@@ -5521,8 +6708,17 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
             </button>
 
             {capturedMedia ? (
-              // WhatsApp Preview Header: File Size Badge, Crop & Rotation Tools, Video Length Trimmer
+              // WhatsApp Preview Header: Retake Button, File Size Badge, Crop & Rotation Tools
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCapturedMedia(null)}
+                  className="px-3 py-1 rounded-full bg-red-600/30 hover:bg-red-600 border border-red-500/40 text-[11px] font-bold text-red-300 hover:text-white transition-all"
+                  title="Discard & Retake"
+                >
+                  🔄 Retake
+                </button>
+
                 <div className="px-3 py-1 rounded-full bg-white/10 border border-white/10 text-[11px] font-bold text-zinc-300">
                   {formatBytes(capturedMedia.blob.size)}
                 </div>
@@ -5551,19 +6747,41 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
                   <Crop className="w-4.5 h-4.5" />
                 </button>
               </div>
+            ) : isCameraTargetStatus ? (
+              <div className="px-4 py-1.5 rounded-full bg-white/10 border border-white/10 text-xs font-bold text-white flex items-center gap-2">
+                <Camera className="w-4 h-4 text-pink-500" />
+                <span>{statusCreateType === 'video' ? 'Video Recorder Mode' : 'Photo Camera Mode'}</span>
+              </div>
             ) : (
-              // Camera Mode Switcher (PHOTO / VIDEO)
               <div className="flex bg-white/10 p-1 rounded-full border border-white/10 text-xs font-bold">
                 <button 
                   type="button"
-                  onClick={() => { setCameraMode('photo'); setCapturedMedia(null); }}
+                  onClick={() => { 
+                    if (capturedMedia) {
+                      if (window.confirm(`Discard current ${capturedMedia.type} to take a photo?`)) {
+                        setCapturedMedia(null);
+                        setCameraMode('photo');
+                      }
+                    } else {
+                      setCameraMode('photo');
+                    }
+                  }}
                   className={`px-4 py-1 rounded-full transition-all ${cameraMode === 'photo' ? 'bg-pink-600 text-white' : 'text-zinc-400 hover:text-white'}`}
                 >
                   PHOTO
                 </button>
                 <button 
                   type="button"
-                  onClick={() => { setCameraMode('video'); setCapturedMedia(null); }}
+                  onClick={() => { 
+                    if (capturedMedia) {
+                      if (window.confirm(`Discard current ${capturedMedia.type} to record a video?`)) {
+                        setCapturedMedia(null);
+                        setCameraMode('video');
+                      }
+                    } else {
+                      setCameraMode('video');
+                    }
+                  }}
                   className={`px-4 py-1 rounded-full transition-all ${cameraMode === 'video' ? 'bg-pink-600 text-white' : 'text-zinc-400 hover:text-white'}`}
                 >
                   VIDEO
@@ -5587,11 +6805,24 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
                   />
                 </div>
               ) : (
-                <div className="w-full h-full flex items-center justify-center overflow-hidden bg-black relative">
+                <div 
+                  onClick={() => {
+                    const video = cameraPreviewVideoRef.current;
+                    if (!video) return;
+                    if (video.paused) {
+                      video.play();
+                      setIsCameraPreviewPlaying(true);
+                    } else {
+                      video.pause();
+                      setIsCameraPreviewPlaying(false);
+                    }
+                  }}
+                  className="w-full h-full flex items-center justify-center bg-black relative cursor-pointer group select-none"
+                >
                   <video 
+                    ref={cameraPreviewVideoRef}
                     key={capturedMedia.url}
                     src={capturedMedia.url} 
-                    controls 
                     autoPlay 
                     loop 
                     playsInline 
@@ -5604,9 +6835,22 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
                         v.currentTime = startTime;
                       }
                     }}
-                    className={`max-w-full max-h-full transition-transform duration-300 ${mediaFitMode === 'cover' ? 'w-full h-full object-cover' : 'object-contain'}`}
+                    className={`w-full h-full object-cover transition-transform duration-300 ${mediaFitMode === 'cover' ? 'object-cover' : 'object-contain'}`}
                     style={{ transform: `rotate(${mediaRotation}deg)` }}
                   />
+
+                  {/* Central WhatsApp Play / Pause Button Overlay */}
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-20">
+                    <div className={`w-16 h-16 rounded-full bg-black/60 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-2xl transition-all duration-200 ${
+                      isCameraPreviewPlaying ? 'opacity-0 group-hover:opacity-100 scale-95' : 'opacity-100 scale-105 bg-pink-600/80 border-pink-400'
+                    }`}>
+                      {isCameraPreviewPlaying ? (
+                        <Pause className="w-8 h-8 text-white fill-white" />
+                      ) : (
+                        <Play className="w-8 h-8 text-white fill-white ml-1" />
+                      )}
+                    </div>
+                  </div>
                 </div>
               )
             ) : (
@@ -5807,11 +7051,28 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
                     <ViewOnceIcon className="w-5 h-5" active={isMediaViewOnce} />
                   </button>
 
+                  {/* Send to Chat Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!capturedMedia) return;
+                      const targetUrl = (capturedMedia.blob && capturedMedia.blob.size > 0) ? URL.createObjectURL(capturedMedia.blob) : capturedMedia.url;
+                      setMediaToSendToChat({ url: targetUrl, type: capturedMedia.type, caption: mediaCaption });
+                      setSendToChatSelectedIds([]);
+                      setSendToChatSearchQuery('');
+                      setShowSendToChatModal(true);
+                    }}
+                    className="p-2 rounded-xl bg-blue-600/30 hover:bg-blue-600 border border-blue-500/40 text-blue-300 hover:text-white flex items-center justify-center transition-all shrink-0"
+                    title="Send to a specific friend or chat"
+                  >
+                    <Forward className="w-4.5 h-4.5" />
+                  </button>
+
                   <button
                     type="button"
                     onClick={sendCapturedMedia}
                     className="w-10 h-10 rounded-xl bg-pink-600 hover:bg-pink-700 text-white flex items-center justify-center transition-all shadow-lg shadow-pink-600/30 active:scale-95 shrink-0"
-                    title="Send"
+                    title="Send to chat"
                   >
                     <Send className="w-4 h-4" />
                   </button>
@@ -6039,7 +7300,7 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
               />
             </div>
 
-            {/* List of eligible chats */}
+            {/* List of eligible chats & friends */}
             <div className="flex-1 overflow-y-auto space-y-1 my-2 pr-1 custom-scrollbar">
               {chats.filter(c => {
                 const canForwardTo = c.type === 'private' || c.type === 'group' || (c.type === 'community' && (c.admins?.includes(user.uid) || c.createdBy === user.uid || c.members?.includes(user.uid)));
@@ -6077,6 +7338,54 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
                   </button>
                 );
               })}
+
+              {/* Friends without an active chat document */}
+              {friends.filter(f => !chats.some(c => c.type === 'private' && c.members?.includes(f.id)))
+                .filter(f => (f.name || f.nickname || '').toLowerCase().includes(forwardSearchQuery.toLowerCase()))
+                .map(friend => {
+                  return (
+                    <button
+                      key={friend.id}
+                      onClick={async () => {
+                        try {
+                          let existingChat = chats.find(c => c.type === 'private' && c.members?.includes(friend.id));
+                          if (!existingChat) {
+                            const docRef = await addDoc(collection(db, "chats"), {
+                              type: 'private',
+                              members: [user.uid, friend.id],
+                              lastMessage: 'Started chat',
+                              updatedAt: serverTimestamp()
+                            });
+                            setSelectedForwardChatIds(prev => [...prev, docRef.id]);
+                          } else {
+                            setSelectedForwardChatIds(prev => 
+                              prev.includes(existingChat!.id) ? prev.filter(id => id !== existingChat!.id) : [...prev, existingChat!.id]
+                            );
+                          }
+                        } catch (e) {
+                          console.error("Error creating chat for forward:", e);
+                        }
+                      }}
+                      className="w-full p-3 rounded-2xl flex items-center justify-between transition-all border bg-white/5 border-transparent hover:bg-white/10"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img 
+                          src={friend.profileUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${friend.id}`} 
+                          alt={friend.name} 
+                          className="w-9 h-9 rounded-full object-cover border border-white/5" 
+                        />
+                        <div className="text-left min-w-0">
+                          <p className="text-xs font-bold text-zinc-200 truncate">{friend.name || friend.nickname}</p>
+                          <p className="text-[10px] text-pink-400 font-semibold">Select & Send</p>
+                        </div>
+                      </div>
+                      <div className="w-5 h-5 rounded-full border border-white/20 flex items-center justify-center">
+                        <Plus className="w-3.5 h-3.5 text-zinc-400" />
+                      </div>
+                    </button>
+                  );
+                })
+              }
             </div>
 
             {/* Forward Submit Button */}
@@ -7358,10 +8667,7 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
       {/* WhatsApp Style Full Interactive Image Editor Modal */}
       {Boolean(showImageEditorModal) && editingImageUrl && (
         <div 
-          onClick={() => {
-            setShowImageEditorModal(false);
-            setEditingImageUrl(null);
-          }}
+          onClick={() => closeImageEditor()}
           className="fixed inset-0 z-[100001] bg-black/95 backdrop-blur-2xl flex flex-col items-center justify-between p-4 animate-fade-in select-none"
         >
           {/* Header Bar */}
@@ -7374,8 +8680,7 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
                 type="button"
                 onClick={(e) => { 
                   e.stopPropagation(); 
-                  setShowImageEditorModal(false);
-                  setEditingImageUrl(null);
+                  closeImageEditor();
                 }}
                 className="p-2 rounded-full bg-white/10 text-white hover:bg-white/20 transition-all"
               >
@@ -7876,8 +9181,7 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
                       mediaType: 'image',
                       mediaUrl: editingImageUrl
                     });
-                    setShowForwardModal(true);
-                    setShowImageEditorModal(false);
+                    closeImageEditor();
                   }}
                   className="px-3.5 py-2 rounded-2xl bg-white/5 hover:bg-white/10 border border-white/5 text-xs font-bold text-zinc-300 flex items-center gap-1.5 transition-all"
                 >
@@ -7887,57 +9191,1166 @@ export default function ChatView({ user, onUserClick, preSelectedUserId, onClear
               </div>
 
               <div className="flex items-center gap-2">
-                {/* WhatsApp View Once Toggle Button (1️⃣) - Bright Pink Theme */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setIsEditorViewOnce(prev => !prev);
-                  }}
-                  className={`w-9 h-9 rounded-full border flex items-center justify-center transition-all ${
-                    isEditorViewOnce 
-                      ? 'bg-pink-600 border-pink-500 text-white shadow-lg shadow-pink-600/40 scale-105 ring-2 ring-pink-500/50 font-extrabold' 
-                      : 'bg-white/5 border-pink-500/30 text-pink-400 hover:text-pink-300 hover:bg-pink-500/10'
-                  }`}
-                  title={isEditorViewOnce ? "View once message ON" : "Set message to view once"}
-                >
-                  <ViewOnceIcon className={`w-4.5 h-4.5 ${isEditorViewOnce ? 'text-white' : 'text-pink-400'}`} active={true} />
-                </button>
+                {isStatusImageEditing ? (
+                  <button
+                    type="button"
+                    disabled={isApplyingStatusEdits}
+                    onClick={async (e) => {
+                      e.stopPropagation();
+                      if (!editingImageUrl) return;
+                      setIsApplyingStatusEdits(true);
+                      try {
+                        const finalUrl = await exportEditedPhoto(editingImageUrl, imageFilter, imageRotation);
+                        setStatusFilePreview(finalUrl);
+                        
+                        // Instant 0ms Base64 File conversion without network fetch delays
+                        const dataURLtoFile = (dataurl: string, filename: string): File => {
+                          const arr = dataurl.split(',');
+                          const mime = arr[0].match(/:(.*?);/)?.[1] || 'image/jpeg';
+                          const bstr = atob(arr[1]);
+                          let n = bstr.length;
+                          const u8arr = new Uint8Array(n);
+                          while (n--) {
+                            u8arr[n] = bstr.charCodeAt(n);
+                          }
+                          return new File([u8arr], filename, { type: mime });
+                        };
 
-                {/* Direct Send Button */}
+                        const editedFile = dataURLtoFile(finalUrl, `status_photo_${Date.now()}.jpg`);
+                        setStatusFile(editedFile);
+
+                        closeImageEditor();
+                        toast.success("Photo edits applied!");
+                      } catch (err) {
+                        console.error("Failed to apply status edits:", err);
+                        toast.error("Failed to apply edits");
+                      } finally {
+                        setIsApplyingStatusEdits(false);
+                      }
+                    }}
+                    className="px-5 py-2 rounded-2xl bg-gradient-to-r from-pink-600 to-rose-600 hover:from-pink-500 hover:to-rose-500 text-white font-black text-xs shadow-lg shadow-pink-600/30 flex items-center gap-2 transition-all scale-105 disabled:opacity-50"
+                  >
+                    {isApplyingStatusEdits && (
+                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    )}
+                    <span>{isApplyingStatusEdits ? "Applying Edits..." : "Apply to Status"}</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsEditorViewOnce(prev => !prev);
+                      }}
+                      className={`w-9 h-9 rounded-full border flex items-center justify-center transition-all ${
+                        isEditorViewOnce 
+                          ? 'bg-pink-600 border-pink-500 text-white shadow-lg shadow-pink-600/40 scale-105 ring-2 ring-pink-500/50 font-extrabold' 
+                          : 'bg-white/5 border-pink-500/30 text-pink-400 hover:text-pink-300 hover:bg-pink-500/10'
+                      }`}
+                      title={isEditorViewOnce ? "View once message ON" : "Set message to view once"}
+                    >
+                      <ViewOnceIcon className={`w-4.5 h-4.5 ${isEditorViewOnce ? 'text-white' : 'text-pink-400'}`} active={true} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!selectedChat || !editingImageUrl) return;
+                        addDoc(collection(db, "chats", selectedChat.id, "messages"), {
+                          chatId: selectedChat.id,
+                          senderId: user.uid,
+                          senderName: user.displayName || 'User',
+                          senderPhoto: user.photoURL || '',
+                          content: editorText || '📷 Photo',
+                          mediaUrl: editingImageUrl,
+                          mediaType: 'image',
+                          isViewOnce: isEditorViewOnce,
+                          timestamp: new Date().toISOString(),
+                          createdAt: serverTimestamp()
+                        });
+                        updateDoc(doc(db, "chats", selectedChat.id), {
+                          lastMessage: isEditorViewOnce ? '📷 View once photo' : '📷 Photo',
+                          lastMessageTimestamp: new Date().toISOString()
+                        });
+                        toast.success(isEditorViewOnce ? "Sent View Once photo" : "Sent photo");
+                        setShowImageEditorModal(false);
+                      }}
+                      className="w-10 h-10 rounded-full bg-pink-600 hover:bg-pink-700 text-white flex items-center justify-center shadow-lg shadow-pink-600/20 transition-all active:scale-95 shrink-0"
+                    >
+                      <Send className="w-4 h-4 ml-0.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* WhatsApp Status Creation Suite Modal */}
+      {showCreateStatusModal && (
+        <div 
+          onClick={resetStatusCreationState}
+          className="fixed inset-0 z-[100000] bg-black/90 backdrop-blur-2xl flex items-center justify-center p-4 animate-fade-in select-none"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#14161d] border border-white/10 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[90vh] animate-in zoom-in-95 duration-150"
+          >
+            {/* Header Tabs */}
+            <div className="p-4 border-b border-white/10 bg-white/5 flex items-center justify-between">
+              <h3 className="font-bold text-base text-zinc-100">Add Status (Disappears in 24h)</h3>
+              <button onClick={resetStatusCreationState} className="p-1.5 rounded-full hover:bg-white/10 text-zinc-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex border-b border-white/10 bg-white/[0.02] p-1.5 gap-1">
+              {(['text', 'image', 'video', 'audio'] as const).map(type => (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => {
+                    if (statusCreateType !== type) {
+                      setStatusCreateType(type);
+                      setStatusFile(null);
+                      setStatusFilePreview('');
+                      setCapturedMedia(null);
+                      setImageFilter('none');
+                      setImageRotation(0);
+                    }
+                  }}
+                  className={`flex-1 py-2 rounded-xl text-xs font-bold capitalize transition-all border ${
+                    statusCreateType === type 
+                      ? 'bg-pink-600 border-pink-500 text-white shadow-lg shadow-pink-600/20' 
+                      : 'bg-transparent border-transparent text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {type === 'text' ? '🎨 Text' : type === 'image' ? '📷 Photo' : type === 'video' ? '🎥 Video' : '🎤 Voice Note'}
+                </button>
+              ))}
+            </div>
+
+            {/* Content Area */}
+            <div className="p-6 flex-1 overflow-y-auto space-y-4">
+              {statusCreateType === 'text' && (
+                <div className="space-y-4">
+                  {/* Live Canvas Preview with WhatsApp Style Canvas Controls */}
+                  <div className={`w-full aspect-[16/10] rounded-2xl bg-gradient-to-br ${statusBgColor} p-6 flex items-center justify-center text-center shadow-2xl relative overflow-hidden transition-all duration-300`}>
+                    {/* Quick WhatsApp Canvas Overlays: Font (T) & Color (Palette) Section Switches */}
+                    <div className="absolute top-3 right-3 flex items-center gap-2 z-20">
+                      {/* T Font Button (Shows Font Selection Section & Cycles Font) */}
+                      <button
+                        type="button"
+                        title="Show Fonts & Change Font (T)"
+                        onClick={() => {
+                          setActiveStatusEditorSection('font');
+                          const fonts = [
+                            'font-sans',
+                            'font-serif',
+                            'font-mono',
+                            'font-black tracking-tighter uppercase',
+                            'italic font-serif',
+                            'font-extrabold tracking-widest uppercase',
+                            'font-semibold tracking-wide',
+                            'font-light tracking-wide italic'
+                          ];
+                          const idx = fonts.indexOf(statusFontStyle);
+                          const nextFont = fonts[(idx + 1) % fonts.length];
+                          setStatusFontStyle(nextFont);
+                        }}
+                        className={`w-9 h-9 rounded-full backdrop-blur-md text-white font-black text-base flex items-center justify-center border transition-all active:scale-95 shadow-lg ${
+                          activeStatusEditorSection === 'font'
+                            ? 'bg-pink-600 border-pink-400 ring-2 ring-pink-500/50 scale-105 shadow-pink-600/40'
+                            : 'bg-black/40 hover:bg-black/70 border-white/20'
+                        }`}
+                      >
+                        T
+                      </button>
+
+                      {/* Color Palette Button (Shows Color Picker Section & Cycles Colors) */}
+                      <button
+                        type="button"
+                        title="Show Color Picker & Change Color"
+                        onClick={() => {
+                          setActiveStatusEditorSection('color');
+                          const colors = [
+                            'from-pink-600 via-rose-600 to-purple-800',
+                            'from-purple-600 via-pink-600 to-red-600',
+                            'from-emerald-500 via-teal-600 to-cyan-800',
+                            'from-amber-500 via-orange-600 to-red-700',
+                            'from-blue-600 via-indigo-600 to-purple-900',
+                            'from-rose-600 via-pink-500 to-amber-500',
+                            'from-violet-600 via-purple-700 to-indigo-900',
+                            'from-cyan-500 via-blue-600 to-indigo-800',
+                            'from-lime-500 via-emerald-600 to-teal-800',
+                            'from-[#0f172a] via-[#1e1b4b] to-[#311042]',
+                            'from-fuchsia-600 via-pink-600 to-rose-700',
+                            'from-yellow-400 via-amber-500 to-red-600',
+                            'from-slate-900 via-purple-950 to-zinc-900'
+                          ];
+                          const idx = colors.indexOf(statusBgColor);
+                          const nextBg = colors[(idx + 1) % colors.length];
+                          setStatusBgColor(nextBg);
+                        }}
+                        className={`w-9 h-9 rounded-full backdrop-blur-md text-white flex items-center justify-center border transition-all active:scale-95 shadow-lg ${
+                          activeStatusEditorSection === 'color'
+                            ? 'bg-pink-600 border-pink-400 ring-2 ring-pink-500/50 scale-105 shadow-pink-600/40'
+                            : 'bg-black/40 hover:bg-black/70 border-white/20'
+                        }`}
+                      >
+                        🎨
+                      </button>
+                    </div>
+
+                    {/* Active Font Badge Tag on Top Left */}
+                    <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/40 backdrop-blur-md border border-white/10 text-[10px] font-black text-white uppercase tracking-wider z-10">
+                      {statusFontStyle === 'font-sans' ? 'Modern'
+                        : statusFontStyle === 'font-serif' ? 'Classic'
+                        : statusFontStyle === 'font-mono' ? 'Typewriter'
+                        : statusFontStyle === 'font-black tracking-tighter uppercase' ? 'Bold'
+                        : statusFontStyle === 'italic font-serif' ? 'Cursive'
+                        : statusFontStyle === 'font-extrabold tracking-widest uppercase' ? 'Cyber'
+                        : statusFontStyle === 'font-semibold tracking-wide' ? 'Playful'
+                        : 'Elegant'}
+                    </div>
+
+                    <p className={`text-white font-black text-2xl md:text-3xl leading-snug tracking-tight drop-shadow-md max-w-sm ${statusFontStyle}`}>
+                      {statusText.trim() || 'Type your status here...'}
+                    </p>
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    placeholder="Type status message..."
+                    value={statusText}
+                    onChange={(e) => setStatusText(e.target.value)}
+                    className="w-full bg-white/5 border border-white/10 rounded-2xl p-3.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-pink-500/50 resize-none"
+                  />
+
+                  {/* Section Switcher Tabs (Font Selection vs Color Selection) */}
+                  <div className="flex border-b border-white/10 p-1 bg-white/5 rounded-xl gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveStatusEditorSection('font')}
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                        activeStatusEditorSection === 'font'
+                          ? 'bg-pink-600 text-white shadow-md'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      🔤 Typography Fonts
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveStatusEditorSection('color')}
+                      className={`flex-1 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                        activeStatusEditorSection === 'color'
+                          ? 'bg-pink-600 text-white shadow-md'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      🎨 Colors & Gradients
+                    </button>
+                  </div>
+
+                  {/* SECTION A: Typography Font Selector */}
+                  {activeStatusEditorSection === 'font' && (
+                    <div className="space-y-2 animate-in fade-in duration-150">
+                      <span className="text-xs font-bold text-zinc-400">Select Typography Font</span>
+                      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+                        {[
+                          { id: 'font-sans', label: 'Modern', sample: 'Aa' },
+                          { id: 'font-serif', label: 'Classic', sample: 'Aa' },
+                          { id: 'font-mono', label: 'Typewriter', sample: 'Aa' },
+                          { id: 'font-black tracking-tighter uppercase', label: 'Bold Impact', sample: 'AA' },
+                          { id: 'italic font-serif', label: 'Cursive', sample: 'Aa' },
+                          { id: 'font-extrabold tracking-widest uppercase', label: 'Cyber', sample: 'AA' },
+                          { id: 'font-semibold tracking-wide', label: 'Playful', sample: 'Aa' },
+                          { id: 'font-light tracking-wide italic', label: 'Elegant', sample: 'Aa' }
+                        ].map(font => (
+                          <button
+                            key={font.id}
+                            type="button"
+                            onClick={() => setStatusFontStyle(font.id)}
+                            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all border shrink-0 ${
+                              statusFontStyle === font.id
+                                ? 'bg-pink-600 border-pink-500 text-white shadow-md shadow-pink-600/30 scale-105'
+                                : 'bg-white/5 border-white/10 text-zinc-300 hover:bg-white/10'
+                            }`}
+                          >
+                            <span className={font.id}>{font.label}</span> <span className="text-[10px] opacity-75">({font.sample})</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* SECTION B: Gradient Color Picker */}
+                  {activeStatusEditorSection === 'color' && (
+                    <div className="space-y-2 animate-in fade-in duration-150">
+                      <span className="text-xs font-bold text-zinc-400">Select Background Color & Style</span>
+                      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+                        {[
+                          'from-pink-600 via-rose-600 to-purple-800',
+                          'from-purple-600 via-pink-600 to-red-600',
+                          'from-emerald-500 via-teal-600 to-cyan-800',
+                          'from-amber-500 via-orange-600 to-red-700',
+                          'from-blue-600 via-indigo-600 to-purple-900',
+                          'from-rose-600 via-pink-500 to-amber-500',
+                          'from-violet-600 via-purple-700 to-indigo-900',
+                          'from-cyan-500 via-blue-600 to-indigo-800',
+                          'from-lime-500 via-emerald-600 to-teal-800',
+                          'from-[#0f172a] via-[#1e1b4b] to-[#311042]',
+                          'from-fuchsia-600 via-pink-600 to-rose-700',
+                          'from-yellow-400 via-amber-500 to-red-600',
+                          'from-slate-900 via-purple-950 to-zinc-900'
+                        ].map(bg => (
+                          <button
+                            key={bg}
+                            type="button"
+                            onClick={() => setStatusBgColor(bg)}
+                            className={`w-9 h-9 rounded-full bg-gradient-to-br ${bg} border-2 transition-transform shrink-0 ${
+                              statusBgColor === bg ? 'border-white scale-110 shadow-lg ring-2 ring-pink-500/50' : 'border-transparent opacity-80 hover:opacity-100'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(statusCreateType === 'image' || statusCreateType === 'video') && (
+                <div className="space-y-4">
+                  {statusFilePreview ? (
+                    <div className="space-y-3">
+                      <div className="relative rounded-2xl overflow-hidden aspect-[16/10] bg-black border border-white/10 flex items-center justify-center group shadow-2xl">
+                        {statusCreateType === 'image' ? (
+                          <img 
+                            src={statusFilePreview} 
+                            className="w-full h-full object-contain transition-all duration-300" 
+                            style={{ filter: getPhotoCssFilter(imageFilter) }}
+                          />
+                        ) : (
+                          <video src={statusFilePreview} controls className="w-full h-full object-contain" />
+                        )}
+                        
+                        {/* Top Left Tool Action Badges: Send to Chat */}
+                        <div className="absolute top-3 left-3 flex items-center gap-2 z-10">
+                          {/* Send to Chat Button */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMediaToSendToChat({ url: statusFilePreview, type: statusCreateType, caption: statusCaption });
+                              setSendToChatSelectedIds([]);
+                              setSendToChatSearchQuery('');
+                              setShowSendToChatModal(true);
+                            }}
+                            className="p-2 rounded-full bg-blue-600/80 hover:bg-blue-600 text-white backdrop-blur-md border border-blue-400/30 transition-all shadow-lg flex items-center justify-center"
+                            title="Send this photo/video to a chat"
+                          >
+                            <Forward className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        {/* Remove Image/Video Button */}
+                        <button
+                          type="button"
+                          onClick={() => { setStatusFile(null); setStatusFilePreview(''); }}
+                          className="absolute top-3 right-3 p-2 rounded-full bg-black/70 text-white hover:bg-red-600 transition-all border border-white/20 z-10"
+                          title="Remove media"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+
+                        {/* WhatsApp Photo Editor Launcher Badge (For Images) */}
+                        {statusCreateType === 'image' && (
+                          <button
+                            type="button"
+                            onClick={() => openImageEditor(statusFilePreview, true)}
+                            className="absolute bottom-3 right-3 px-3.5 py-1.5 rounded-full bg-pink-600 hover:bg-pink-500 text-white font-bold text-xs shadow-lg shadow-pink-600/40 border border-white/20 flex items-center gap-1.5 transition-all scale-105"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Edit & Filter Photo</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {/* WhatsApp Style Multi-Media Reel Bar */}
+                      {statusFilesList.length > 0 && (
+                        <div className="p-3 bg-white/5 border border-white/10 rounded-2xl space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-zinc-300">
+                              Status Reel ({statusFilesList.length} item{statusFilesList.length === 1 ? '' : 's'})
+                            </span>
+
+                            <div className="flex items-center gap-1.5">
+                              {/* Add with Live Camera */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsCameraTargetStatus(true);
+                                  setCameraMode(statusCreateType === 'video' ? 'video' : 'photo');
+                                  setShowCameraModal(true);
+                                }}
+                                className="px-2.5 py-1 rounded-xl bg-pink-600/30 hover:bg-pink-600 border border-pink-500/40 text-pink-300 hover:text-white text-[11px] font-bold flex items-center gap-1 transition-all"
+                                title="Snap or record another content with camera"
+                              >
+                                <Camera className="w-3.5 h-3.5" />
+                                <span>Camera</span>
+                              </button>
+
+                              {/* Add from Gallery */}
+                              <label className="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-zinc-200 hover:text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all">
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Gallery</span>
+                                <input
+                                  type="file"
+                                  multiple
+                                  accept="image/*,video/*"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const files = Array.from(e.target.files || []);
+                                    if (files.length > 0) {
+                                      const newItems = files.map(file => ({
+                                        file,
+                                        previewUrl: URL.createObjectURL(file),
+                                        type: (file.type.startsWith('video') ? 'video' : 'image') as 'image' | 'video',
+                                        caption: '',
+                                        isViewOnce: false,
+                                        filter: 'none' as PhotoFilterType,
+                                        rotation: 0
+                                      }));
+                                      setStatusFilesList(prev => [...prev, ...newItems]);
+                                    }
+                                  }}
+                                />
+                              </label>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+                            {statusFilesList.map((item, idx) => {
+                              const isSelected = idx === activeStatusFileIndex;
+                              return (
+                                <div key={idx} className="relative group shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setActiveStatusFileIndex(idx);
+                                      setStatusFile(item.file);
+                                      setStatusFilePreview(item.previewUrl);
+                                      setStatusCreateType(item.type);
+                                      setStatusCaption(item.caption || '');
+                                      setIsStatusViewOnce(!!item.isViewOnce);
+                                      setImageFilter(item.filter || 'none');
+                                      setImageRotation(item.rotation || 0);
+                                    }}
+                                    className={`w-14 h-14 rounded-xl overflow-hidden border-2 transition-all relative ${
+                                      isSelected ? 'border-pink-500 scale-105 shadow-lg shadow-pink-600/40 ring-2 ring-pink-500/50' : 'border-white/20 opacity-70 hover:opacity-100'
+                                    }`}
+                                  >
+                                    {item.isViewOnce && (
+                                      <div className="absolute top-1 left-1 px-1 py-0.5 rounded-full bg-pink-600 border border-white/40 text-white font-extrabold text-[8px] flex items-center justify-center shadow-md z-10">
+                                        <ViewOnceIcon className="w-2.5 h-2.5 text-white" active={true} />
+                                      </div>
+                                    )}
+                                    {item.type === 'image' ? (
+                                      <img src={item.previewUrl} className="w-full h-full object-cover" />
+                                    ) : (
+                                      <video src={item.previewUrl} className="w-full h-full object-cover pointer-events-none" />
+                                    )}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setStatusFilesList(prev => {
+                                        const filtered = prev.filter((_, i) => i !== idx);
+                                        if (filtered.length > 0) {
+                                          const newIdx = Math.min(activeStatusFileIndex, filtered.length - 1);
+                                          setActiveStatusFileIndex(newIdx);
+                                          setStatusFile(filtered[newIdx].file);
+                                          setStatusFilePreview(filtered[newIdx].previewUrl);
+                                          setStatusCreateType(filtered[newIdx].type);
+                                        } else {
+                                          setStatusFile(null);
+                                          setStatusFilePreview('');
+                                        }
+                                        return filtered;
+                                      });
+                                    }}
+                                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shadow-md hover:scale-110 transition-transform z-10"
+                                    title="Remove item"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Quick Photo Filter & Rotate Suite below preview */}
+                      {statusCreateType === 'image' && (
+                        <div className="p-3 bg-white/5 border border-white/10 rounded-2xl space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-bold text-zinc-300 flex items-center gap-1">
+                              <Pencil className="w-3.5 h-3.5 text-pink-400" />
+                              Photo Filters & Edits
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openImageEditor(statusFilePreview, true)}
+                              className="text-[11px] font-bold text-pink-400 hover:underline flex items-center gap-1"
+                            >
+                              <span>Full Editor Modal</span>
+                              <span>→</span>
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+                            {[
+                              { id: 'none', label: 'Original' },
+                              { id: 'vintage', label: 'Vintage' },
+                              { id: 'noir', label: 'B&W Noir' },
+                              { id: 'vivid', label: 'Vivid' },
+                              { id: 'warm', label: 'Warm Sun' },
+                              { id: 'cool', label: 'Cool Ice' },
+                              { id: 'dramatic', label: 'Dramatic' }
+                            ].map(filter => (
+                              <button
+                                key={filter.id}
+                                type="button"
+                                onClick={() => {
+                                  const newFilter = filter.id as PhotoFilterType;
+                                  setImageFilter(newFilter);
+                                  if (statusFilesList.length > 0 && activeStatusFileIndex < statusFilesList.length) {
+                                    setStatusFilesList(prev => prev.map((item, idx) => 
+                                      idx === activeStatusFileIndex ? { ...item, filter: newFilter } : item
+                                    ));
+                                  }
+                                }}
+                                className={`px-3 py-1 rounded-xl text-xs font-bold transition-all border shrink-0 ${
+                                  imageFilter === filter.id
+                                    ? 'bg-pink-600 border-pink-500 text-white shadow-md scale-105'
+                                    : 'bg-white/10 hover:bg-white/20 text-zinc-200 border-white/10'
+                                }`}
+                              >
+                                {filter.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col md:flex-row gap-3">
+                      {/* Live Camera Button */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCameraTargetStatus(true);
+                          setCameraMode(statusCreateType === 'video' ? 'video' : 'photo');
+                          setShowCameraModal(true);
+                        }}
+                        className="flex-1 p-6 rounded-2xl bg-gradient-to-br from-pink-600/20 to-purple-600/20 border border-pink-500/30 hover:border-pink-500/60 flex flex-col items-center justify-center gap-2 transition-all hover:scale-[1.02] shadow-xl group cursor-pointer"
+                      >
+                        <div className="w-12 h-12 rounded-full bg-pink-600 text-white flex items-center justify-center shadow-lg shadow-pink-600/40 group-hover:scale-110 transition-transform">
+                          <Camera className="w-6 h-6" />
+                        </div>
+                        <span className="text-xs font-black text-white">
+                          {statusCreateType === 'video' ? 'Record Video with Camera' : 'Snap Photo with Camera'}
+                        </span>
+                        <span className="text-[10px] text-zinc-400 text-center">
+                          {statusCreateType === 'video' ? 'Open live camera to record video' : 'Open live camera to take photo'}
+                        </span>
+                      </button>
+
+                      {/* File / Gallery Upload Button */}
+                      <label className="flex-1 p-6 rounded-2xl bg-white/5 border border-white/10 hover:bg-white/10 flex flex-col items-center justify-center gap-2 cursor-pointer transition-all hover:scale-[1.02] group shadow-xl">
+                        <div className="w-12 h-12 rounded-full bg-white/10 text-zinc-300 flex items-center justify-center group-hover:scale-110 transition-transform">
+                          <ImageIcon className="w-6 h-6 text-pink-400" />
+                        </div>
+                        <span className="text-xs font-black text-white">
+                          {statusCreateType === 'video' ? 'Choose Video from Gallery' : 'Choose Photo from Gallery'}
+                        </span>
+                        <span className="text-[10px] text-zinc-400 text-center">
+                          {statusCreateType === 'video' ? 'Select existing video file' : 'Select existing photo file'}
+                        </span>
+                        <input
+                          type="file"
+                          multiple
+                          accept={statusCreateType === 'image' ? 'image/*' : 'video/*'}
+                          className="hidden"
+                          onChange={(e) => {
+                            const files = Array.from(e.target.files || []);
+                            if (files.length > 0) {
+                              const newItems = files.map(file => {
+                                const isVid = file.type.startsWith('video');
+                                const url = URL.createObjectURL(file);
+                                return {
+                                  file,
+                                  previewUrl: url,
+                                  type: (isVid ? 'video' : 'image') as 'image' | 'video',
+                                  caption: '',
+                                  isViewOnce: false,
+                                  filter: 'none' as PhotoFilterType,
+                                  rotation: 0
+                                };
+                              });
+
+                              setStatusFilesList(prev => {
+                                const updated = [...prev, ...newItems];
+                                if (updated.length === newItems.length) {
+                                  setActiveStatusFileIndex(0);
+                                  setStatusFile(updated[0].file);
+                                  setStatusFilePreview(updated[0].previewUrl);
+                                  setStatusCreateType(updated[0].type);
+                                }
+                                return updated;
+                              });
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <input
+                    type="text"
+                    placeholder="Add a caption..."
+                    value={statusCaption}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setStatusCaption(val);
+                      if (statusFilesList.length > 0 && activeStatusFileIndex < statusFilesList.length) {
+                        setStatusFilesList(prev => prev.map((item, idx) => 
+                          idx === activeStatusFileIndex ? { ...item, caption: val } : item
+                        ));
+                      }
+                    }}
+                    className="w-full bg-white/5 border border-white/10 rounded-2xl p-3.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-pink-500/50"
+                  />
+                </div>
+              )}
+
+              {statusCreateType === 'audio' && (
+                <div className="space-y-4 text-center py-4">
+                  {statusAudioUrl ? (
+                    <StatusAudioWaveformPlayer 
+                      audioUrl={statusAudioUrl} 
+                      onReRecord={() => { setStatusAudioBlob(null); setStatusAudioUrl(''); }} 
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-3">
+                      <div className={`w-20 h-20 rounded-full flex items-center justify-center transition-all ${
+                        isRecordingStatusAudio ? 'bg-red-600 animate-pulse text-white' : 'bg-pink-600 text-white'
+                      }`}>
+                        <Mic className="w-8 h-8" />
+                      </div>
+                      <p className="text-xs font-bold text-zinc-300">
+                        {isRecordingStatusAudio ? `Recording: ${statusAudioTimer}s` : 'Tap to start voice note recording'}
+                      </p>
+                      {isRecordingStatusAudio ? (
+                        <button
+                          onClick={stopStatusAudioRecording}
+                          className="px-6 py-2 rounded-xl bg-red-600 text-white text-xs font-bold"
+                        >
+                          Stop Recording
+                        </button>
+                      ) : (
+                        <button
+                          onClick={startStatusAudioRecording}
+                          className="px-6 py-2 rounded-xl bg-pink-600 text-white text-xs font-bold"
+                        >
+                          Start Recording
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <input
+                    type="text"
+                    placeholder="Add a caption..."
+                    value={statusCaption}
+                    onChange={(e) => setStatusCaption(e.target.value)}
+                    className="w-full bg-white/5 border border-white/10 rounded-2xl p-3.5 text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-pink-500/50"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 border-t border-white/10 flex items-center justify-between bg-white/5">
+              {/* View Once Toggle Button on Bottom Left */}
+              <button
+                type="button"
+                onClick={() => {
+                  const nextVal = !isStatusViewOnce;
+                  setIsStatusViewOnce(nextVal);
+                  if (statusFilesList.length > 0 && activeStatusFileIndex < statusFilesList.length) {
+                    setStatusFilesList(prev => prev.map((item, idx) => 
+                      idx === activeStatusFileIndex ? { ...item, isViewOnce: nextVal } : item
+                    ));
+                  }
+                }}
+                className={`px-3 py-2 rounded-xl border transition-all flex items-center gap-1.5 text-xs font-bold ${
+                  isStatusViewOnce
+                    ? 'bg-pink-600 border-pink-400 text-white shadow-lg shadow-pink-600/40 scale-105 ring-2 ring-pink-500/50'
+                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-zinc-300'
+                }`}
+                title={isStatusViewOnce ? "View once is ON (viewers see post only once)" : "Set to view once"}
+              >
+                <ViewOnceIcon className="w-4 h-4" active={isStatusViewOnce} />
+                <span>{isStatusViewOnce ? "View Once ON" : "View Once"}</span>
+              </button>
+
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (!selectedChat) return;
-                    addDoc(collection(db, "chats", selectedChat.id, "messages"), {
-                      chatId: selectedChat.id,
-                      senderId: user.uid,
-                      senderName: user.displayName || 'User',
-                      senderPhoto: user.photoURL || '',
-                      content: editorText || '📷 Photo',
-                      mediaUrl: editingImageUrl,
-                      mediaType: 'image',
-                      isViewOnce: isEditorViewOnce,
-                      timestamp: new Date().toISOString(),
-                      createdAt: serverTimestamp()
-                    });
-                    updateDoc(doc(db, "chats", selectedChat.id), {
-                      lastMessage: isEditorViewOnce ? '📷 View once photo' : '📷 Photo',
-                      lastMessageTimestamp: new Date().toISOString()
-                    });
-                    toast.success(isEditorViewOnce ? "Sent View Once photo" : "Sent photo");
-                    setShowImageEditorModal(false);
-                  }}
-                  className="w-10 h-10 rounded-full bg-pink-600 hover:bg-pink-700 text-white flex items-center justify-center shadow-lg shadow-pink-600/20 transition-all active:scale-95 shrink-0"
+                  onClick={resetStatusCreationState}
+                  className="px-4 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-bold text-zinc-300"
                 >
-                  <Send className="w-4 h-4 ml-0.5" />
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isPostingStatus}
+                  onClick={handlePostStatus}
+                  className="px-6 py-2.5 rounded-xl bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold shadow-lg shadow-pink-600/20 transition-all flex items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{isPostingStatus ? 'Posting...' : 'Post Status'}</span>
                 </button>
               </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* Dedicated Send To Chat / Friends List Selection Modal */}
+      {showSendToChatModal && mediaToSendToChat && (
+        <div 
+          onClick={() => setShowSendToChatModal(false)}
+          className="fixed inset-0 z-[100010] bg-black/90 backdrop-blur-2xl flex items-center justify-center p-4 animate-in fade-in duration-200 select-none"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#181a20] border border-white/10 rounded-3xl w-full max-w-md p-5 shadow-2xl flex flex-col max-h-[85vh] animate-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-white/10">
+              <div className="flex items-center gap-2">
+                <Send className="w-5 h-5 text-pink-500" />
+                <h3 className="text-base font-bold text-white">Send to Chat</h3>
+              </div>
+              <button 
+                type="button"
+                onClick={() => setShowSendToChatModal(false)}
+                className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="my-3 relative">
+              <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                placeholder="Search friends or chats..."
+                value={sendToChatSearchQuery}
+                onChange={(e) => setSendToChatSearchQuery(e.target.value)}
+                className="w-full bg-white/5 border border-white/10 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-pink-500"
+              />
+            </div>
+
+            {/* List of Chats & Friends */}
+            <div className="flex-1 overflow-y-auto space-y-1.5 my-2 pr-1 custom-scrollbar">
+              <p className="text-[10px] font-black uppercase text-zinc-500 px-1">Active Chats</p>
+              {chats.filter(c => c.name.toLowerCase().includes(sendToChatSearchQuery.toLowerCase())).map(chat => {
+                const isSelected = sendToChatSelectedIds.includes(chat.id);
+                return (
+                  <button
+                    key={chat.id}
+                    type="button"
+                    onClick={() => {
+                      setSendToChatSelectedIds(prev => 
+                        isSelected ? prev.filter(id => id !== chat.id) : [...prev, chat.id]
+                      );
+                    }}
+                    className={`w-full p-3 rounded-2xl flex items-center justify-between transition-all border ${
+                      isSelected ? 'bg-pink-600/20 border-pink-500' : 'bg-white/5 border-transparent hover:bg-white/10'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img src={chat.avatar || `https://api.dicebear.com/7.x/bottts/svg?seed=${chat.id}`} className="w-9 h-9 rounded-full object-cover" />
+                      <div className="text-left min-w-0">
+                        <p className="text-xs font-bold text-zinc-200 truncate">{chat.name}</p>
+                        <p className="text-[10px] text-zinc-500 capitalize">{chat.type}</p>
+                      </div>
+                    </div>
+                    <div className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all ${
+                      isSelected ? 'bg-pink-600 border-pink-600 text-white' : 'border-white/20'
+                    }`}>
+                      {isSelected && <Check className="w-3.5 h-3.5" />}
+                    </div>
+                  </button>
+                );
+              })}
+
+              <p className="text-[10px] font-black uppercase text-zinc-500 px-1 pt-2">Friends List</p>
+              {friends.filter(f => (f.name || f.nickname || '').toLowerCase().includes(sendToChatSearchQuery.toLowerCase())).map(friend => {
+                const friendChat = chats.find(c => c.type === 'private' && c.members?.includes(friend.id));
+                const targetId = friendChat ? friendChat.id : `friend_${friend.id}`;
+                const isSelected = sendToChatSelectedIds.includes(targetId);
+
+                return (
+                  <button
+                    key={friend.id}
+                    type="button"
+                    onClick={() => {
+                      setSendToChatSelectedIds(prev => 
+                        isSelected ? prev.filter(id => id !== targetId) : [...prev, targetId]
+                      );
+                    }}
+                    className={`w-full p-3 rounded-2xl flex items-center justify-between transition-all border ${
+                      isSelected ? 'bg-pink-600/20 border-pink-500' : 'bg-white/5 border-transparent hover:bg-white/10'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img src={friend.profileUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${friend.id}`} className="w-9 h-9 rounded-full object-cover" />
+                      <div className="text-left min-w-0">
+                        <p className="text-xs font-bold text-zinc-200 truncate">{friend.name || friend.nickname}</p>
+                        <p className="text-[10px] text-pink-400 font-semibold">Direct Friend</p>
+                      </div>
+                    </div>
+                    <div className={`w-5 h-5 rounded-full border flex items-center justify-center transition-all ${
+                      isSelected ? 'bg-pink-600 border-pink-600 text-white' : 'border-white/20'
+                    }`}>
+                      {isSelected && <Check className="w-3.5 h-3.5" />}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Footer Submit Button */}
+            <div className="pt-3 border-t border-white/10 flex items-center justify-between">
+              <span className="text-xs text-zinc-400 font-bold">
+                {sendToChatSelectedIds.length} recipient{sendToChatSelectedIds.length === 1 ? '' : 's'} selected
+              </span>
+              <button
+                type="button"
+                disabled={sendToChatSelectedIds.length === 0 || isSendingToChats}
+                onClick={async () => {
+                  if (sendToChatSelectedIds.length === 0 || !mediaToSendToChat) return;
+                  setIsSendingToChats(true);
+                  try {
+                    let permanentUrl = mediaToSendToChat.url;
+                    if (mediaToSendToChat.url.startsWith('blob:') || mediaToSendToChat.url.startsWith('data:')) {
+                      const res = await fetch(mediaToSendToChat.url);
+                      const blob = await res.blob();
+                      permanentUrl = await uploadToCloudflare(blob);
+                    }
+
+                    for (const id of sendToChatSelectedIds) {
+                      let chatId = id;
+                      if (id.startsWith('friend_')) {
+                        const friendId = id.replace('friend_', '');
+                        let existingChat = chats.find(c => c.type === 'private' && c.members?.includes(friendId));
+                        if (!existingChat) {
+                          const docRef = await addDoc(collection(db, "chats"), {
+                            type: 'private',
+                            members: [user.uid, friendId],
+                            lastMessage: mediaToSendToChat.caption || (mediaToSendToChat.type === 'video' ? '🎥 Video' : '📷 Photo'),
+                            updatedAt: serverTimestamp()
+                          });
+                          chatId = docRef.id;
+                        } else {
+                          chatId = existingChat.id;
+                        }
+                      }
+
+                      await addDoc(collection(db, "chats", chatId, "messages"), {
+                        chatId: chatId,
+                        senderId: user.uid,
+                        senderName: currentUserProfile?.name || user.displayName || user.name || 'User',
+                        senderPhoto: currentUserProfile?.profileUrl || user.profileUrl || '',
+                        content: mediaToSendToChat.caption || (mediaToSendToChat.type === 'video' ? '🎥 Video' : '📷 Photo'),
+                        mediaType: mediaToSendToChat.type,
+                        mediaUrl: permanentUrl,
+                        timestamp: new Date().toISOString(),
+                        createdAt: serverTimestamp()
+                      });
+
+                      await updateDoc(doc(db, "chats", chatId), {
+                        lastMessage: mediaToSendToChat.caption || (mediaToSendToChat.type === 'video' ? '🎥 Video' : '📷 Photo'),
+                        lastMessageTimestamp: new Date().toISOString()
+                      });
+                    }
+
+                    toast.success(`Sent to ${sendToChatSelectedIds.length} chat${sendToChatSelectedIds.length > 1 ? 's' : ''}!`);
+                    setShowSendToChatModal(false);
+                    setMediaToSendToChat(null);
+                    setSendToChatSelectedIds([]);
+                  } catch (err) {
+                    console.error("Failed to send to chats:", err);
+                    toast.error("Failed to send media");
+                  } finally {
+                    setIsSendingToChats(false);
+                  }
+                }}
+                className="px-6 py-2.5 rounded-full bg-pink-600 hover:bg-pink-500 disabled:opacity-50 text-white font-black text-xs flex items-center gap-2 shadow-lg shadow-pink-600/30 transition-all scale-105"
+              >
+                {isSendingToChats ? (
+                  <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                <span>{isSendingToChats ? "Sending..." : "Send to Chats"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* WhatsApp Fullscreen Story Viewer Modal */}
+      {activeViewerStack && activeViewerStack.items.length > 0 && (() => {
+        const currentItem = activeViewerStack.items[activeStatusIndex];
+        if (!currentItem) return null;
+
+        const isOwner = currentItem.userId === user.uid;
+
+        return (
+          <div 
+            onMouseDown={() => setIsStatusPaused(true)}
+            onMouseUp={() => setIsStatusPaused(false)}
+            onTouchStart={() => setIsStatusPaused(true)}
+            onTouchEnd={() => setIsStatusPaused(false)}
+            className="fixed inset-0 z-[100000] bg-black flex flex-col justify-between p-4 animate-fade-in select-none"
+          >
+            {/* Top Progress Segment Bars */}
+            <div className="w-full max-w-xl mx-auto flex gap-1.5 z-20 pt-2">
+              {activeViewerStack.items.map((item, idx) => {
+                const isPast = idx < activeStatusIndex;
+                const isActive = idx === activeStatusIndex;
+
+                return (
+                  <div key={item.id} className="flex-1 h-1 bg-white/30 rounded-full overflow-hidden">
+                    <div 
+                      className="h-full bg-white transition-none"
+                      style={{
+                        width: isPast ? '100%' : isActive ? `${statusProgress}%` : '0%'
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Header User Info */}
+            <div className="w-full max-w-xl mx-auto flex items-center justify-between z-20 pt-3">
+              <div className="flex items-center gap-3">
+                <img src={activeViewerStack.userAvatar} className="w-10 h-10 rounded-full object-cover border border-white/20" />
+                <div>
+                  <div className="flex items-center gap-2">
+                    <p className="font-bold text-sm text-white leading-tight">{activeViewerStack.userNickname || activeViewerStack.userName}</p>
+                    {currentItem.isViewOnce && (
+                      <span className="px-2 py-0.5 rounded-full bg-pink-600 border border-pink-400 text-white font-extrabold text-[10px] flex items-center gap-1 shadow-md shadow-pink-600/30">
+                        <ViewOnceIcon className="w-3 h-3 text-white" active={true} />
+                        <span>View Once</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-zinc-400">{formatRelativeTime(currentItem.createdAt)} • Disappears in 24h</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {isOwner && (
+                  <button
+                    onClick={() => handleDeleteStatus(currentItem)}
+                    className="p-2 rounded-full bg-red-600/20 text-red-400 hover:bg-red-600 hover:text-white transition-all"
+                    title="Delete Status"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  onClick={() => setActiveViewerStack(null)}
+                  className="p-2 rounded-full bg-black/60 text-white hover:bg-white/20 transition-all"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Main Content Render Area with Left/Right Navigation Taps and 0ms Instant Slide Transitions */}
+            <div className="relative w-full sm:max-w-xl mx-auto flex-1 flex items-center justify-center my-0 sm:my-4 overflow-hidden rounded-none sm:rounded-3xl bg-black">
+              {/* Tap Left to Go Back */}
+              <div 
+                onClick={() => {
+                  if (activeStatusIndex > 0) {
+                    setStatusProgress(0);
+                    setActiveStatusIndex(prev => prev - 1);
+                  }
+                }}
+                className="absolute left-0 top-0 bottom-0 w-1/3 z-30 cursor-pointer"
+              />
+
+              {/* Tap Right to Go Next */}
+              <div 
+                onClick={() => {
+                  setStatusProgress(0);
+                  if (activeStatusIndex < activeViewerStack.items.length - 1) {
+                    setActiveStatusIndex(prev => prev + 1);
+                  } else {
+                    setActiveViewerStack(null);
+                  }
+                }}
+                className="absolute right-0 top-0 bottom-0 w-1/3 z-30 cursor-pointer"
+              />
+
+              {/* Render all items in stack simultaneously for 0ms instant transitions */}
+              {activeViewerStack.items.map((item, idx) => {
+                const isActive = idx === activeStatusIndex;
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`absolute inset-0 transition-opacity duration-150 flex items-center justify-center ${
+                      isActive ? 'opacity-100 z-10 pointer-events-auto' : 'opacity-0 z-0 pointer-events-none'
+                    }`}
+                  >
+                    {item.type === 'text' && (
+                      <div className={`w-full h-full bg-gradient-to-br ${item.bgColor || 'from-pink-600 to-purple-800'} flex items-center justify-center p-8 text-center rounded-3xl shadow-2xl`}>
+                        <p className={`text-white font-black text-3xl md:text-4xl leading-snug drop-shadow-lg ${item.fontStyle || 'font-sans'}`}>
+                          {item.text}
+                        </p>
+                      </div>
+                    )}
+
+                    {item.type === 'image' && (
+                      <div className="relative w-full h-full flex items-center justify-center bg-black">
+                        <img 
+                          src={item.mediaUrl} 
+                          loading="eager"
+                          className="max-w-full max-h-full object-contain rounded-2xl" 
+                        />
+                        {item.caption && (
+                          <div className="absolute bottom-4 inset-x-4 p-3 rounded-2xl bg-black/60 backdrop-blur-md text-white text-sm text-center z-20">
+                            {item.caption}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {item.type === 'video' && (
+                      <StatusVideoPlayer 
+                        src={item.mediaUrl} 
+                        isActive={isActive} 
+                        caption={item.caption} 
+                        onProgress={(pct) => setStatusProgress(pct)}
+                        onEnded={() => {
+                          setStatusProgress(0);
+                          if (activeStatusIndex < activeViewerStack.items.length - 1) {
+                            setActiveStatusIndex(prev => prev + 1);
+                          } else {
+                            setActiveViewerStack(null);
+                          }
+                        }}
+                      />
+                    )}
+
+                    {item.type === 'audio' && (
+                      <div className="w-full max-w-md mx-auto p-4">
+                        <StatusAudioWaveformPlayer 
+                          audioUrl={item.mediaUrl || ''} 
+                          isActive={isActive}
+                          caption={item.caption}
+                          onProgress={(pct) => setStatusProgress(pct)}
+                          onEnded={() => {
+                            setStatusProgress(0);
+                            if (activeStatusIndex < activeViewerStack.items.length - 1) {
+                              setActiveStatusIndex(prev => prev + 1);
+                            } else {
+                              setActiveViewerStack(null);
+                            }
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Bottom Bar: Owner Viewers Drawer OR Viewer Reply Box */}
+            <div className="w-full max-w-xl mx-auto z-20 pb-2">
+              {isOwner ? (
+                <div className="bg-white/10 backdrop-blur-md border border-white/10 rounded-2xl p-3">
+                  {(() => {
+                    const otherViewers = (currentItem.viewerProfiles || []).filter(v => v.uid !== currentItem.userId);
+
+                    return (
+                      <>
+                        <button 
+                          onClick={() => setShowViewersList(prev => !prev)}
+                          className="w-full flex items-center justify-between text-xs font-bold text-zinc-200"
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <Eye className="w-4 h-4 text-emerald-400" />
+                            Viewed by {otherViewers.length} {otherViewers.length === 1 ? 'person' : 'people'}
+                          </span>
+                          <span className="text-[10px] text-pink-400 uppercase tracking-wider">
+                            {showViewersList ? 'Hide List' : 'View List'}
+                          </span>
+                        </button>
+
+                        {showViewersList && (
+                          <div className="mt-3 pt-3 border-t border-white/10 max-h-40 overflow-y-auto space-y-2 no-scrollbar">
+                            {otherViewers.length === 0 ? (
+                              <p className="text-xs text-zinc-400 italic">No views yet</p>
+                            ) : (
+                              otherViewers.map((v, i) => (
+                                <div key={i} className="flex items-center justify-between text-xs">
+                                  <span className="font-medium text-zinc-300">{v.name}</span>
+                                  <span className="text-[10px] text-zinc-400">{formatRelativeTime(v.viewedAt)}</span>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 bg-white/10 backdrop-blur-md border border-white/10 rounded-2xl p-2">
+                  <input
+                    type="text"
+                    placeholder="Reply to status..."
+                    value={statusReplyText}
+                    onChange={(e) => setStatusReplyText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleReplyToStatus(currentItem, statusReplyText);
+                    }}
+                    className="flex-1 bg-transparent border-none focus:outline-none text-xs text-white placeholder-zinc-400 px-2"
+                  />
+                  <button
+                    onClick={() => handleReplyToStatus(currentItem, statusReplyText)}
+                    className="p-2 rounded-xl bg-pink-600 hover:bg-pink-700 text-white font-bold transition-all"
+                  >
+                    <Send className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

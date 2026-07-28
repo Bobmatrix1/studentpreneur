@@ -9,7 +9,7 @@ import { Label } from './ui/label';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from './ui/card';
 import { Command, CommandEmpty, CommandGroup, CommandItem, CommandList } from './ui/command';
 import { toast } from 'sonner';
-import { Loader2, ArrowRight, Sparkles, Eye, EyeOff, ChevronLeft, Check, ChevronsUpDown, Search } from 'lucide-react';
+import { Loader2, ArrowRight, Sparkles, Eye, EyeOff, ChevronLeft, Check, ChevronsUpDown, Search, GraduationCap, Briefcase, Info } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from './ui/utils';
 
@@ -29,6 +29,7 @@ export default function RegisterStudentPage() {
     const navigate = useNavigate();
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
+    const [isStudent, setIsStudent] = useState<boolean>(true);
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
     const [validationErrors, setValidationErrors] = useState<Record<string, boolean>>({});
@@ -136,9 +137,13 @@ export default function RegisterStudentPage() {
         const errors: Record<string, boolean> = {};
         let firstMissingField = '';
 
-        if (!formData.institution) { errors.institution = true; if(!firstMissingField) firstMissingField = 'Institution'; }
-        if (!formData.department) { errors.department = true; if(!firstMissingField) firstMissingField = 'Department'; }
-        if (!formData.level) { errors.level = true; if(!firstMissingField) firstMissingField = 'Academic Level'; }
+        if (isStudent) {
+            if (!formData.institution) { errors.institution = true; if(!firstMissingField) firstMissingField = 'Institution'; }
+            if (!formData.department) { errors.department = true; if(!firstMissingField) firstMissingField = 'Department'; }
+            if (!formData.level) { errors.level = true; if(!firstMissingField) firstMissingField = 'Academic Level'; }
+        } else {
+            if (!formData.natureOfWork) { errors.natureOfWork = true; if(!firstMissingField) firstMissingField = 'Work/Occupation Type'; }
+        }
 
         if (firstMissingField) {
             setValidationErrors(errors);
@@ -161,11 +166,13 @@ export default function RegisterStudentPage() {
                 lastName: formData.lastName,
                 email: formData.email,
                 phone: formData.phone,
-                institution: formData.institution,
-                department: formData.department,
-                level: formData.level,
-                natureOfWork: formData.natureOfWork,
-                role: 'student',
+                isStudent: isStudent,
+                institution: isStudent ? formData.institution : 'Non-Student',
+                department: isStudent ? formData.department : 'Non-Student',
+                level: isStudent ? formData.level : 'Non-Student',
+                natureOfWork: formData.natureOfWork || (isStudent ? 'Student Entrepreneur' : 'Professional'),
+                role: isStudent ? 'student' : 'normal',
+                userType: isStudent ? 'student' : 'normal',
                 isVerified: false,
                 spTokens: 100,
                 votesCast: 0,
@@ -326,179 +333,239 @@ export default function RegisterStudentPage() {
                                 ) : (
                                     <motion.div key="step2" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-4">
                                         
-                                        {/* 1. Institution Field */}
-                                        <div className="space-y-2 relative" ref={instRef}>
-                                            <div className="flex justify-between items-center ml-1">
-                                                <Label className="text-[10px] font-black uppercase text-gray-500">Academic Institution</Label>
-                                                {validationErrors.institution && <span className="text-[8px] text-pink-500 font-black uppercase animate-pulse">Required</span>}
-                                            </div>
-                                            <div className="relative">
-                                                <Input 
-                                                    placeholder="Type or select institution..."
-                                                    value={formData.institution}
-                                                    onChange={(e) => {
-                                                        setFormData({...formData, institution: e.target.value});
-                                                        if (validationErrors.institution) setValidationErrors({...validationErrors, institution: false});
-                                                        setOpenInst(true);
+                                        {/* Student Status Toggle */}
+                                        <div className="bg-white/5 border border-white/10 rounded-2xl p-3 space-y-2">
+                                            <Label className="text-[10px] font-black uppercase text-gray-400 tracking-wider">Account Category</Label>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setIsStudent(true);
+                                                        setValidationErrors({});
                                                     }}
-                                                    onFocus={() => setOpenInst(true)}
-                                                    className={cn("bg-black/40 border-white/10 h-12 rounded-xl text-white font-bold transition-all px-4 pr-10", validationErrors.institution && "border-pink-500/50 bg-pink-500/5 animate-shake")}
-                                                />
-                                                <Search className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 opacity-30" />
-                                            </div>
+                                                    className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                                                        isStudent
+                                                            ? 'bg-pink-600 border-pink-500 text-white shadow-lg shadow-pink-600/30'
+                                                            : 'bg-black/40 border-white/10 text-zinc-400 hover:text-white hover:bg-white/10'
+                                                    }`}
+                                                >
+                                                    <GraduationCap className="w-4 h-4" />
+                                                    <span>I am a Student</span>
+                                                </button>
 
-                                            <AnimatePresence>
-                                                {openInst && (
-                                                    <motion.div 
-                                                        initial={{ opacity: 0, y: 10 }}
-                                                        animate={{ opacity: 1, y: 0 }}
-                                                        exit={{ opacity: 0, y: 10 }}
-                                                        className="absolute z-[100] left-0 right-0 top-full mt-2 bg-zinc-900 border border-white/10 rounded-2xl shadow-2xl max-h-[280px] overflow-hidden flex flex-col"
-                                                    >
-                                                        <Command className="bg-transparent text-white border-none">
-                                                            <CommandList className="no-scrollbar max-h-[280px]">
-                                                                <CommandGroup className="text-white">
-                                                                    {filteredInstitutions.map((inst) => (
-                                                                        <CommandItem
-                                                                            key={inst}
-                                                                            value={inst}
-                                                                            onSelect={() => {
-                                                                                setFormData({...formData, institution: inst});
-                                                                                setOpenInst(false);
-                                                                            }}
-                                                                            className="data-[selected=true]:!bg-pink-600 data-[selected=true]:!text-white hover:!bg-pink-600 hover:!text-white transition-colors cursor-pointer py-3 px-6"
-                                                                        >
-                                                                            <Check className={cn("mr-2 h-4 w-4", formData.institution === inst ? "opacity-100" : "opacity-0")} />
-                                                                            {inst}
-                                                                        </CommandItem>
-                                                                    ))}
-                                                                </CommandGroup>
-                                                                {filteredInstitutions.length === 0 && (
-                                                                    <div className="py-6 text-center text-xs text-gray-500 italic">Press enter to use "{formData.institution}"</div>
-                                                                )}
-                                                            </CommandList>
-                                                        </Command>
-                                                    </motion.div>
-                                                )}
-                                            </AnimatePresence>
-                                        </div>
-
-                                        <div className="grid grid-cols-2 gap-4">
-                                            {/* 2. Department Field */}
-                                            <div className="space-y-2 relative" ref={deptRef}>
-                                                <div className="flex justify-between items-center ml-1">
-                                                    <Label className="text-[10px] font-black uppercase text-gray-500">Department</Label>
-                                                    {validationErrors.department && <span className="text-[8px] text-pink-500 font-black uppercase animate-pulse">Required</span>}
-                                                </div>
-                                                <div className="relative">
-                                                    <Input 
-                                                        placeholder="Type department..."
-                                                        value={formData.department}
-                                                        onChange={(e) => {
-                                                            setFormData({...formData, department: e.target.value});
-                                                            if (validationErrors.department) setValidationErrors({...validationErrors, department: false});
-                                                            setOpenDept(true);
-                                                        }}
-                                                        onFocus={() => setOpenDept(true)}
-                                                        className={cn("bg-black/40 border-white/10 h-12 rounded-xl text-white font-bold transition-all px-4 pr-10", validationErrors.department && "border-pink-500/50 bg-pink-500/5 animate-shake")}
-                                                    />
-                                                    <Search className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 opacity-30" />
-                                                </div>
-
-                                                <AnimatePresence>
-                                                    {openDept && (
-                                                        <motion.div 
-                                                            initial={{ opacity: 0, y: 10 }}
-                                                            animate={{ opacity: 1, y: 0 }}
-                                                            exit={{ opacity: 0, y: 10 }}
-                                                            className="absolute z-[100] left-0 right-0 top-full mt-2 bg-zinc-900 border border-white/10 rounded-2xl shadow-2xl max-h-[280px] overflow-hidden flex flex-col"
-                                                        >
-                                                            <Command className="bg-transparent text-white border-none">
-                                                                <CommandList className="no-scrollbar max-h-[280px]">
-                                                                    <CommandGroup className="text-white">
-                                                                        {filteredDepartments.map((dept) => (
-                                                                            <CommandItem
-                                                                                key={dept}
-                                                                                value={dept}
-                                                                                onSelect={() => {
-                                                                                    setFormData({...formData, department: dept});
-                                                                                    setOpenDept(false);
-                                                                                }}
-                                                                                className="data-[selected=true]:!bg-pink-600 data-[selected=true]:!text-white hover:!bg-pink-600 hover:!text-white transition-colors cursor-pointer py-3 px-6"
-                                                                            >
-                                                                                <Check className={cn("mr-2 h-4 w-4", formData.department === dept ? "opacity-100" : "opacity-0")} />
-                                                                                {dept}
-                                                                            </CommandItem>
-                                                                        ))}
-                                                                    </CommandGroup>
-                                                                    {filteredDepartments.length === 0 && (
-                                                                        <div className="py-6 text-center text-xs text-gray-500 italic">No matches. Using custom entry.</div>
-                                                                    )}
-                                                                </CommandList>
-                                                            </Command>
-                                                        </motion.div>
-                                                    )}
-                                                </AnimatePresence>
-                                            </div>
-
-                                            {/* 3. Level Field */}
-                                            <div className="space-y-2 relative" ref={levelRef}>
-                                                <div className="flex justify-between items-center ml-1">
-                                                    <Label className="text-[10px] font-black uppercase text-gray-500">Academic Level</Label>
-                                                    {validationErrors.level && <span className="text-[8px] text-pink-500 font-black uppercase animate-pulse">Required</span>}
-                                                </div>
-                                                <div className="relative">
-                                                    <Input 
-                                                        placeholder="100 Level..."
-                                                        value={formData.level}
-                                                        onChange={(e) => {
-                                                            setFormData({...formData, level: e.target.value});
-                                                            if (validationErrors.level) setValidationErrors({...validationErrors, level: false});
-                                                            setOpenLevel(true);
-                                                        }}
-                                                        onFocus={() => setOpenLevel(true)}
-                                                        className={cn("bg-black/40 border-white/10 h-12 rounded-xl text-white font-bold transition-all px-4 pr-10", validationErrors.level && "border-pink-500/50 bg-pink-500/5 animate-shake")}
-                                                    />
-                                                    <ChevronsUpDown className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 opacity-30" />
-                                                </div>
-
-                                                <AnimatePresence>
-                                                    {openLevel && (
-                                                        <motion.div 
-                                                            initial={{ opacity: 0, y: 10 }}
-                                                            animate={{ opacity: 1, y: 0 }}
-                                                            exit={{ opacity: 0, y: 10 }}
-                                                            className="absolute z-[100] left-0 right-0 top-full mt-2 bg-zinc-900 border border-white/10 rounded-2xl shadow-2xl max-h-[280px] overflow-hidden flex flex-col"
-                                                        >
-                                                            <Command className="bg-transparent text-white border-none">
-                                                                <CommandList className="no-scrollbar max-h-[280px]">
-                                                                    <CommandGroup className="text-white">
-                                                                        {filteredLevels.map((level) => (
-                                                                            <CommandItem
-                                                                                key={level}
-                                                                                value={level}
-                                                                                onSelect={() => {
-                                                                                    setFormData({...formData, level: level});
-                                                                                    setOpenLevel(false);
-                                                                                }}
-                                                                                className="data-[selected=true]:!bg-pink-600 data-[selected=true]:!text-white hover:!bg-pink-600 hover:!text-white transition-colors cursor-pointer py-3 px-6"
-                                                                            >
-                                                                                <Check className={cn("mr-2 h-4 w-4", formData.level === level ? "opacity-100" : "opacity-0")} />
-                                                                                {level}
-                                                                            </CommandItem>
-                                                                        ))}
-                                                                    </CommandGroup>
-                                                                </CommandList>
-                                                            </Command>
-                                                        </motion.div>
-                                                    )}
-                                                </AnimatePresence>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setIsStudent(false);
+                                                        setValidationErrors({});
+                                                    }}
+                                                    className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                                                        !isStudent
+                                                            ? 'bg-purple-600 border-purple-500 text-white shadow-lg shadow-purple-600/30'
+                                                            : 'bg-black/40 border-white/10 text-zinc-400 hover:text-white hover:bg-white/10'
+                                                    }`}
+                                                >
+                                                    <Briefcase className="w-4 h-4" />
+                                                    <span>Not a Student</span>
+                                                </button>
                                             </div>
                                         </div>
 
+                                        {isStudent ? (
+                                            <>
+                                                {/* 1. Institution Field */}
+                                                <div className="space-y-2 relative" ref={instRef}>
+                                                    <div className="flex justify-between items-center ml-1">
+                                                        <Label className="text-[10px] font-black uppercase text-gray-500">Academic Institution</Label>
+                                                        {validationErrors.institution && <span className="text-[8px] text-pink-500 font-black uppercase animate-pulse">Required</span>}
+                                                    </div>
+                                                    <div className="relative">
+                                                        <Input 
+                                                            placeholder="Type or select institution..."
+                                                            value={formData.institution}
+                                                            onChange={(e) => {
+                                                                setFormData({...formData, institution: e.target.value});
+                                                                if (validationErrors.institution) setValidationErrors({...validationErrors, institution: false});
+                                                                setOpenInst(true);
+                                                            }}
+                                                            onFocus={() => setOpenInst(true)}
+                                                            className={cn("bg-black/40 border-white/10 h-12 rounded-xl text-white font-bold transition-all px-4 pr-10", validationErrors.institution && "border-pink-500/50 bg-pink-500/5 animate-shake")}
+                                                        />
+                                                        <Search className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 opacity-30" />
+                                                    </div>
+
+                                                    <AnimatePresence>
+                                                        {openInst && (
+                                                            <motion.div 
+                                                                initial={{ opacity: 0, y: 10 }}
+                                                                animate={{ opacity: 1, y: 0 }}
+                                                                exit={{ opacity: 0, y: 10 }}
+                                                                className="absolute z-[100] left-0 right-0 top-full mt-2 bg-zinc-900 border border-white/10 rounded-2xl shadow-2xl max-h-[280px] overflow-hidden flex flex-col"
+                                                            >
+                                                                <Command className="bg-transparent text-white border-none">
+                                                                    <CommandList className="no-scrollbar max-h-[280px]">
+                                                                        <CommandGroup className="text-white">
+                                                                            {filteredInstitutions.map((inst) => (
+                                                                                <CommandItem
+                                                                                    key={inst}
+                                                                                    value={inst}
+                                                                                    onSelect={() => {
+                                                                                        setFormData({...formData, institution: inst});
+                                                                                        setOpenInst(false);
+                                                                                    }}
+                                                                                    className="data-[selected=true]:!bg-pink-600 data-[selected=true]:!text-white hover:!bg-pink-600 hover:!text-white transition-colors cursor-pointer py-3 px-6"
+                                                                                >
+                                                                                    <Check className={cn("mr-2 h-4 w-4", formData.institution === inst ? "opacity-100" : "opacity-0")} />
+                                                                                    {inst}
+                                                                                </CommandItem>
+                                                                            ))}
+                                                                        </CommandGroup>
+                                                                        {filteredInstitutions.length === 0 && (
+                                                                            <div className="py-6 text-center text-xs text-gray-500 italic">Press enter to use "{formData.institution}"</div>
+                                                                        )}
+                                                                    </CommandList>
+                                                                </Command>
+                                                            </motion.div>
+                                                        )}
+                                                    </AnimatePresence>
+                                                </div>
+
+                                                <div className="grid grid-cols-2 gap-4">
+                                                    {/* 2. Department Field */}
+                                                    <div className="space-y-2 relative" ref={deptRef}>
+                                                        <div className="flex justify-between items-center ml-1">
+                                                            <Label className="text-[10px] font-black uppercase text-gray-500">Department</Label>
+                                                            {validationErrors.department && <span className="text-[8px] text-pink-500 font-black uppercase animate-pulse">Required</span>}
+                                                        </div>
+                                                        <div className="relative">
+                                                            <Input 
+                                                                placeholder="Type department..."
+                                                                value={formData.department}
+                                                                onChange={(e) => {
+                                                                    setFormData({...formData, department: e.target.value});
+                                                                    if (validationErrors.department) setValidationErrors({...validationErrors, department: false});
+                                                                    setOpenDept(true);
+                                                                }}
+                                                                onFocus={() => setOpenDept(true)}
+                                                                className={cn("bg-black/40 border-white/10 h-12 rounded-xl text-white font-bold transition-all px-4 pr-10", validationErrors.department && "border-pink-500/50 bg-pink-500/5 animate-shake")}
+                                                            />
+                                                            <Search className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 opacity-30" />
+                                                        </div>
+
+                                                        <AnimatePresence>
+                                                            {openDept && (
+                                                                <motion.div 
+                                                                    initial={{ opacity: 0, y: 10 }}
+                                                                    animate={{ opacity: 1, y: 0 }}
+                                                                    exit={{ opacity: 0, y: 10 }}
+                                                                    className="absolute z-[100] left-0 right-0 top-full mt-2 bg-zinc-900 border border-white/10 rounded-2xl shadow-2xl max-h-[280px] overflow-hidden flex flex-col"
+                                                                >
+                                                                    <Command className="bg-transparent text-white border-none">
+                                                                        <CommandList className="no-scrollbar max-h-[280px]">
+                                                                            <CommandGroup className="text-white">
+                                                                                {filteredDepartments.map((dept) => (
+                                                                                    <CommandItem
+                                                                                        key={dept}
+                                                                                        value={dept}
+                                                                                        onSelect={() => {
+                                                                                            setFormData({...formData, department: dept});
+                                                                                            setOpenDept(false);
+                                                                                        }}
+                                                                                        className="data-[selected=true]:!bg-pink-600 data-[selected=true]:!text-white hover:!bg-pink-600 hover:!text-white transition-colors cursor-pointer py-3 px-6"
+                                                                                    >
+                                                                                        <Check className={cn("mr-2 h-4 w-4", formData.department === dept ? "opacity-100" : "opacity-0")} />
+                                                                                        {dept}
+                                                                                    </CommandItem>
+                                                                                ))}
+                                                                            </CommandGroup>
+                                                                            {filteredDepartments.length === 0 && (
+                                                                                <div className="py-6 text-center text-xs text-gray-500 italic">No matches. Using custom entry.</div>
+                                                                            )}
+                                                                        </CommandList>
+                                                                    </Command>
+                                                                </motion.div>
+                                                            )}
+                                                        </AnimatePresence>
+                                                    </div>
+
+                                                    {/* 3. Level Field */}
+                                                    <div className="space-y-2 relative" ref={levelRef}>
+                                                        <div className="flex justify-between items-center ml-1">
+                                                            <Label className="text-[10px] font-black uppercase text-gray-500">Academic Level</Label>
+                                                            {validationErrors.level && <span className="text-[8px] text-pink-500 font-black uppercase animate-pulse">Required</span>}
+                                                        </div>
+                                                        <div className="relative">
+                                                            <Input 
+                                                                placeholder="100 Level..."
+                                                                value={formData.level}
+                                                                onChange={(e) => {
+                                                                    setFormData({...formData, level: e.target.value});
+                                                                    if (validationErrors.level) setValidationErrors({...validationErrors, level: false});
+                                                                    setOpenLevel(true);
+                                                                }}
+                                                                onFocus={() => setOpenLevel(true)}
+                                                                className={cn("bg-black/40 border-white/10 h-12 rounded-xl text-white font-bold transition-all px-4 pr-10", validationErrors.level && "border-pink-500/50 bg-pink-500/5 animate-shake")}
+                                                            />
+                                                            <ChevronsUpDown className="absolute right-4 top-1/2 -translate-y-1/2 h-4 w-4 opacity-30" />
+                                                        </div>
+
+                                                        <AnimatePresence>
+                                                            {openLevel && (
+                                                                <motion.div 
+                                                                    initial={{ opacity: 0, y: 10 }}
+                                                                    animate={{ opacity: 1, y: 0 }}
+                                                                    exit={{ opacity: 0, y: 10 }}
+                                                                    className="absolute z-[100] left-0 right-0 top-full mt-2 bg-zinc-900 border border-white/10 rounded-2xl shadow-2xl max-h-[280px] overflow-hidden flex flex-col"
+                                                                >
+                                                                    <Command className="bg-transparent text-white border-none">
+                                                                        <CommandList className="no-scrollbar max-h-[280px]">
+                                                                            <CommandGroup className="text-white">
+                                                                                {filteredLevels.map((level) => (
+                                                                                    <CommandItem
+                                                                                        key={level}
+                                                                                        value={level}
+                                                                                        onSelect={() => {
+                                                                                            setFormData({...formData, level: level});
+                                                                                            setOpenLevel(false);
+                                                                                        }}
+                                                                                        className="data-[selected=true]:!bg-pink-600 data-[selected=true]:!text-white hover:!bg-pink-600 hover:!text-white transition-colors cursor-pointer py-3 px-6"
+                                                                                    >
+                                                                                        <Check className={cn("mr-2 h-4 w-4", formData.level === level ? "opacity-100" : "opacity-0")} />
+                                                                                        {level}
+                                                                                    </CommandItem>
+                                                                                ))}
+                                                                            </CommandGroup>
+                                                                        </CommandList>
+                                                                    </Command>
+                                                                </motion.div>
+                                                            )}
+                                                        </AnimatePresence>
+                                                    </div>
+                                                </div>
+                                            </>
+                                        ) : (
+                                            <div className="p-3 bg-purple-500/10 border border-purple-500/20 rounded-2xl text-xs text-purple-300 flex items-center gap-2">
+                                                <Info className="w-4 h-4 shrink-0 text-purple-400" />
+                                                <span>Registering as a non-student professional/entrepreneur. No academic fields required!</span>
+                                            </div>
+                                        )}
+
+                                        {/* Role / Work Type Field */}
                                         <div className="space-y-2">
-                                            <Label className="text-[10px] font-black uppercase text-gray-500 ml-1">Role/Work Type</Label>
-                                            <Input required placeholder="e.g. Student Entrepreneur, Creative, Freelancer" className="bg-black/40 border-white/10 h-12 rounded-xl text-white font-bold" value={formData.natureOfWork} onChange={e => setFormData({...formData, natureOfWork: e.target.value})} />
+                                            <div className="flex justify-between items-center ml-1">
+                                                <Label className="text-[10px] font-black uppercase text-gray-500">Role/Work Type</Label>
+                                                {validationErrors.natureOfWork && <span className="text-[8px] text-pink-500 font-black uppercase animate-pulse">Required</span>}
+                                            </div>
+                                            <Input 
+                                                required 
+                                                placeholder={isStudent ? "e.g. Student Entrepreneur, Creative, Freelancer" : "e.g. Founder, Software Engineer, Business Owner, Freelancer"} 
+                                                className={cn("bg-black/40 border-white/10 h-12 rounded-xl text-white font-bold transition-all", validationErrors.natureOfWork && "border-pink-500/50 bg-pink-500/5 animate-shake")} 
+                                                value={formData.natureOfWork} 
+                                                onChange={e => {
+                                                    setFormData({...formData, natureOfWork: e.target.value});
+                                                    if (validationErrors.natureOfWork) setValidationErrors({...validationErrors, natureOfWork: false});
+                                                }} 
+                                            />
                                         </div>
 
                                         <div className="flex gap-3 pt-4">
